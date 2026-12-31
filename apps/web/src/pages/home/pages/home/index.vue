@@ -59,14 +59,14 @@
         <span>自动连线角色音色、实测校准 SRT 并合成 MP4</span>
       </button>
     </section>
-    <section class="previewSection" aria-labelledby="homeProjectsTitle">
+    <section v-if="publicWeb || assistantOpen || recentProjects.length" class="previewSection" aria-labelledby="homeProjectsTitle">
       <div class="sectionHeader">
-        <h2 id="homeProjectsTitle">项目</h2>
-        <button class="moreButton" type="button" @click="emit('showSection', 'projects')">更多<icon-chevron-right :size="16" aria-hidden="true" /></button>
+        <h2 id="homeProjectsTitle">{{ publicWeb ? '项目' : '最近作品' }}</h2>
+        <button class="moreButton" type="button" @click="emit('showSection', 'projects')">{{ publicWeb ? '更多' : '全部作品' }}<icon-chevron-right :size="16" aria-hidden="true" /></button>
       </div>
-      <div class="previewGrid">
-        <projectLaunchCard :disabled="disabled" :loading="loading" @compose="emit('compose')" @create="emit('create')" />
-        <projectCard v-for="project in recentProjects" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
+      <div class="previewGrid" :class="{ recentGrid: !publicWeb && !assistantOpen }">
+        <projectLaunchCard v-if="publicWeb || assistantOpen" :disabled="disabled" :loading="loading" @compose="emit('compose')" @create="emit('create')" />
+        <projectCard v-for="project in recentProjects" :compact="!publicWeb && !assistantOpen" :key="project.directory" :project="project" :disabled="disabled" manageable @select="emit('open', project)" />
       </div>
     </section>
   </div>
@@ -534,15 +534,15 @@ async function restoreAttachment(index: number) {
         padding: 0 10px 0 12px;
         border: 0;
         border-radius: calc(var(--ui-radius) * 2);
-        background: var(--el-color-primary-light-9);
-        color: var(--el-color-primary);
+        background: transparent;
+        color: var(--el-text-color-regular);
         font: inherit;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 500;
         cursor: pointer;
         transition: background-color 0.2s;
 
-        &:hover { background: var(--el-color-primary-light-8); }
+        &:hover { background: var(--el-fill-color-light); }
         &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
         &:dir(rtl) svg { transform: scaleX(-1); }
 
@@ -550,10 +550,10 @@ async function restoreAttachment(index: number) {
       }
     }
 
-    // 最宽 1040px 时项目区排 4 列（新建卡片加最近 3 个项目），卡片接近正方形；探索区 3 个作品排满一行。
     .previewGrid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+      &.recentGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
       gap: 16px;
 
     }

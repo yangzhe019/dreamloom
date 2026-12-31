@@ -406,53 +406,49 @@ export function parseOpeningAlternatives(rawText: string, firstShot: StoryShot):
   return results;
 }
 
-/** 构造「一句话局部改片」提示词：仅改动用户指令涉及的镜头，绝对不返回未受影响的镜头。 */
+/** 局部改写使用当前编辑框的内容，包括尚未保存的改动。 */
+export type EditTarget = Pick<StoryShot, "id" | "visual" | "dialogue" | "durationSeconds">;
+
 export function buildNaturalEditPrompts(options: {
+  target?: EditTarget;
   instruction: string;
   shots: readonly StoryShot[];
   assets: readonly StoryAsset[];
   production: StoryProductionConfig;
 }): { systemPrompt: string; userPrompt: string } {
+  const { target, shots, assets, production, instruction } = options;
+  const index = target ? shots.findIndex(shot => shot.id === target.id) : -1;
+  if (target && index < 0) throw new Error("片段已变化，请重新选择。");
   const systemPrompt = [
-    "你是织梦工坊的精准局部改片导演。创作者会给你一句修改意见，你只需要找出【必须改动】的最少镜头并返回修改后的版本。",
-    "严格规则：",
-    "1. 只输出需要修改的镜头！没被指令涉及的镜头不要出现在 changes 里，尤其是标有「已采纳成片」的镜头除非指令明确要求改它，否则绝对不要动。",
-    "2. 保持原镜头编号（shotNumber），画面改写成具体可拍动作，保留已有 `@资产名` 引用。",
-    "3. 仅输出纯 JSON，结构如下：",
-    `{
-  "summary": "一句总结本次局部调整思路",
-  "changes": [
-    {
-      "shotNumber": 2,
-      "reason": "为什么要改这镜（15字内）",
-      "visual": "改写后的画面描述",
-      "dialogue": "改写后的台词（不改则沿用原台词）",
-      "sound": "改写后的声音说明（不改则沿用原声音）",
-      "shotSize": "可选景别",
-      "cameraMove": "可选运镜"
-    }
-  ]
-}`,
+    "你是短片导演。按要求只改必要片段，保留编号、@素材名和未要求变化的细节。用可拍动作描述画面，保持前后状态一致。已采纳的片段仅在指定时修改。",
+    target ? "只改目标段的画面或台词。相邻段只供参考。" : "只列改动的段落。",
+    "只输出 JSON，不变的字段省略。删除台词填空字符串。",
+    target ? `{"changes":[{"shotNumber":${shots[index]!.shotNumber || index + 1},"visual":"画面","dialogue":"对白"}]}`
+      : '{"summary":"修改摘要","changes":[{"shotNumber":1,"reason":"简短原因","visual":"画面","dialogue":"对白","sound":"音效","shotSize":"景别","cameraMove":"运镜"}]}',
   ].join("\n");
 
-  const shotLines = options.shots.map((shot, idx) => {
-    const num = shot.shotNumber || idx + 1;
-    const adopted = adoptedVideoVersion(shot) ? "【已采纳成片，非必要勿动】" : "【未拍草稿】";
-    return `第${num}镜 ${adopted}（${shot.durationSeconds}秒）：画面=${shot.visual || "空"} | 台词=${shot.dialogue || "无"} | 声音=${shot.sound || "无"}`;
-  }).join("\n");
-
-  const assetLines = options.assets.length
-    ? options.assets.map(a => `@${a.name}（${a.kind}）`).join("、")
-    : "暂无";
-
+  // 明确选中单段时，采用输入框里的最新文字，前后各一段只用于连续性。全片自由指令仍可定位任意段落。
+  const names = new Set<string>();
+  const context = shots.flatMap((shot, i) => {
+    if (target && Math.abs(i - index) > 1) return [];
+    const row = i === index ? { ...shot, ...target } : shot;
+    if (target) getShotReferences(row, assets).forEach(ref => names.add(ref.name));
+    return [[
+      `${i === index ? "目标" : ""}第${row.shotNumber || i + 1}段 ${row.durationSeconds}秒`,
+      adoptedVideoVersion(shot) && "已采纳",
+      row.visual,
+      row.dialogue && `台词 ${row.dialogue}`,
+      !target && row.sound && `声音 ${row.sound}`,
+    ].filter(Boolean).join(" | ")];
+  });
+  const tags = assets.filter(a => !target || names.has(a.name) || instruction.includes(a.name))
+    .map(a => `@${a.name}（${a.kind}）`);
   const userPrompt = [
-    `创作者修改指令：${options.instruction.trim()}`,
-    `当前画风：${options.production.stylePrompt || "自然写实"}`,
-    `可用素材标签：${assetLines}`,
-    "",
-    "【当前全片分镜】",
-    shotLines,
-  ].join("\n");
+    instruction.trim(),
+    production.stylePrompt,
+    tags.length && `可用素材 ${tags.join("、")}`,
+    ...context,
+  ].filter(Boolean).join("\n");
 
   return { systemPrompt, userPrompt };
 }
@@ -461,6 +457,7 @@ export function parseNaturalEditPlan(
   rawText: string,
   instruction: string,
   shots: readonly StoryShot[],
+  targetId?: string,
 ): NaturalEditPlan {
   let parsed: unknown;
   try {
@@ -478,8 +475,9 @@ export function parseNaturalEditPlan(
     const c = item as Record<string, unknown>;
     const num = Number(c.shotNumber);
     if (!Number.isFinite(num) || num < 1) continue;
-    const target = shots.find((s, idx) => (s.shotNumber || idx + 1) === Math.round(num))
-      ?? shots[Math.round(num) - 1];
+    const target = targetId
+      ? shots.find((s, idx) => s.id === targetId && (s.shotNumber || idx + 1) === num)
+      : shots.find((s, idx) => (s.shotNumber || idx + 1) === Math.round(num)) ?? shots[Math.round(num) - 1];
     if (!target || seenShotIds.has(target.id)) continue;
     const afterVisual = typeof c.visual === "string" && c.visual.trim() ? c.visual.trim() : target.visual;
     const afterDialogue = typeof c.dialogue === "string"

@@ -2,6 +2,7 @@ import {
   adoptedVideoVersion,
   hasOriginalShotTiming,
   normalizeVisualBible,
+  parseStoryIdea,
   recommendStoryDuration,
   seconds,
   type StoryAsset,
@@ -10,7 +11,7 @@ import {
   type StoryShot,
   type StoryVisualBible,
 } from "./localStory";
-import { assetPattern, formatVisualBibleCompact, STORY_STYLE_PRESETS } from "./storyProduction";
+import { assetPattern, formatVisualBibleCompact, getShotReferences, STORY_STYLE_PRESETS } from "./storyProduction";
 
 export type KickoffPace = "fast" | "balanced" | "slow";
 export type KickoffEndingTone = "preserve" | "warmer" | "funnier" | "twist";
@@ -130,7 +131,7 @@ export function buildStoryWriterPrompts(options: {
 }) {
   const { source, shots, existingAssets, spec } = options;
   const originalTiming = hasOriginalShotTiming(source, shots);
-  const keepTiming = shots.length > 0 && (originalTiming || shots.some(shot => shot.durationSeconds !== 5)) &&
+  const keepTiming = shots.length > 0 && (originalTiming || shots.some(shot => shot.userEdited || shot.durationSeconds !== 5)) &&
     spec.targetTotalSeconds === seconds(shots.reduce((n, shot) => n + shot.durationSeconds, 0)) &&
     spec.singleShotSeconds === seconds(spec.targetTotalSeconds / shots.length);
   const targetCount = keepTiming ? shots.length : Math.max(1, Math.min(
@@ -144,96 +145,67 @@ export function buildStoryWriterPrompts(options: {
       return boundary(i + 1) - boundary(i);
     });
 
+  const targetIndex = spec.mode === "ending_only" ? shots.length - 1
+    : spec.mode === "polish_shot" ? shots.findIndex(shot => shot.id === spec.targetShotId) : -1;
+  const focused = spec.mode !== "expand";
+  if (focused && targetIndex < 0) throw new Error("要改的片段已不存在，请重新选择。");
+
   const systemPrompt = [
-    "你是织梦工坊（DreamLoom）的资深短片导演兼分镜编剧。你的目标不是堆砌华丽形容词，而是写出画面精美、动作具体、情绪或笑点成立、能直接交给视频模型拍摄的分镜脚本。",
-    "",
-    "核心创作准则：",
-    "1. 【把抽象情绪变成具体动作】绝不写“它很珍惜/她很难过/气氛很温馨”，而要写成“它把纸飞机放进胸前小格子，镜头拉近里面整齐排着许多旧纸飞机”。",
-    "2. 【每镜只保留一个主要动作】连续的小动作可合并；若单镜时长 >= 10 秒，可在画面描述内用「0-5秒：… 5-10秒：…」分拍写清镜头衔接。",
-    "3. 【尊重作者原意】若用户选择了“尊重原稿结局”，必须保留原文已写明的结局，绝不擅自强加煽情或反转。",
-    "4. 【跨镜一致性与母图依赖】提取核心人物、场景、道具作为资产；画面描述中引用资产时使用 `@资产名`（例如 `@邮差机器人`、`@蓝纸飞机`）。如果同一角色有换装、Q 版吐槽小人或不同状态，必须在 `parentAssetName` 字段填上其基础人物的名称，便于系统先生成母图定妆照再生成变体。",
-    "5. 【接戏】单镜画面写清动作从哪里开始、停在哪里。同一场景相邻两镜沿用人物朝向、视线、服饰、持物手与光源位置，动作变化写出原因。横移保持同一方向，换轴时给出过渡。每镜都应能单独拍摄，避免只写‘同上’。",
-    "6. 【节奏、故事变化与黄金前 2 秒】第 1 镜前 1～2 秒必须让主角清晰入画并展示可见目标或悬念（避免先拍空景或遮挡主角）；中段必须设计具体的意外、误会或阻力与情绪起伏（绝不为了凑时长反复写“继续等待/再次抬头/张望”）；结尾用具体动作或物件回应开场形成回甘或反转。景别随信息变化，给关键反应留出停顿。保留作者已写明的完整情节和节奏。",
-    "7. 【AI 视频物理与动作自然度防畸变】禁止描写违背生物解剖或极易导致画面穿帮的肢体动作（例如让动物翅膀去抓握栏杆/工具、让爪子操作复杂精细物件、多人手臂交错遮挡）。改写为贴合真实形态的自然动作（例如双脚稳立地面、伸长脖子把下巴轻靠在横木上、自然转身或低头对视）。",
-    "8. 【全片视觉圣经与外观锁定】在 visualBible 中给出全片统一的主色调、光线、材质、镜头语言和情绪弧线；每个核心资产的 lockedTraits 写清跨镜绝不可变的特征（如服饰颜色、标志道具、毛发/发型）；若某镜有剧情状态变化（如衣服淋湿、拿到某物件），写在 continuityNote 中。",
-    "9. 【严格输出纯 JSON】不要输出任何解释或前后缀，仅输出符合下方结构的 JSON 对象：",
-    `{
-  "summary": "一句简短说明本版构思或改动亮点",
-  "visualBible": {
-    "palette": "全片主色调",
-    "lighting": "主光线与光影关系",
-    "texture": "画面材质与细节",
-    "cameraStyle": "统一镜头语言",
-    "moodArc": "开场→转折→结尾的色彩情绪变化"
-  },
-  "assets": [
-    { "name": "资产名称", "kind": "character|scene|prop", "description": "具体外貌/服饰/材质/光影锚点，30-80字", "lockedTraits": "跨镜不可变特征，如：亮黄色绒毛、鲜红针织围巾", "parentAssetName": "可选，若为某人物的换装或Q版变体则填母人物名称" }
-  ],
-  "shots": [
-    { "shotNumber": 1, "visual": "具体可拍的画面与动作，引用资产用 @资产名", "dialogue": "对白或旁白，无对白填 空字符串", "durationSeconds": 5, "shotSize": "全景|中景|近景|特写", "cameraMove": "固定|缓推|跟拍|拉近等", "sound": "具体环境声或音效", "continuityNote": "可选，本镜起需要延续的状态变化如：围巾已淋湿" }
-  ]
-}`,
-  ].join("\n");
+    "你是短片导演。遵照原意，用能拍到的动作、物件和反应表达情绪，避免抽象评价。每镜一个主动作，交代起止，符合身体结构与物理规律。不重复动作凑时长。",
+    "相邻镜保持外观、光源、持物手和运动方向。每镜可独立拍摄，用 @资产名 指代主体。保持原有名称，连续状态变化写在 continuityNote。",
+    focused ? "仅返回指定镜头，保留时长、人物和衔接。只列必要的新资产，不改全片设定。"
+      : targetCount === 1 ? "一镜到底。开场即见主体动作，结尾落在可见的细节上，不切场景。"
+      : "前两秒展示主角的目标，中间用具体阻力或发现推进，结尾以动作回应开场。保留原文对白和明确结局。",
+    "仅输出 JSON，字段示例中的文字为格式说明。无对白填空字符串，无新增资产用空数组。",
+    focused ? "" : "全片颜色、光线和材质各用短语。只建跨镜复用或决定辨识度的资产。",
+    '{"summary":"一句话",',
+    focused ? "" : '"visualBible":{"palette":"主色","lighting":"光源","texture":"材质","cameraStyle":"镜头","moodArc":"情绪变化"},',
+    '"assets":[{"name":"名称","kind":"character|scene|prop","description":"简短外观","lockedTraits":"不变特征","parentAssetName":"仅变体填原角色名"}],',
+    '"shots":[{"shotNumber":1,"visual":"动作和画面","dialogue":"","durationSeconds":5,"shotSize":"景别","cameraMove":"一种运镜","sound":"环境音","continuityNote":"状态变化"}]}',
+  ].filter(Boolean).join("\n");
 
-  const existingShotLines = shots.map((shot, idx) =>
-    `第${shot.shotNumber || idx + 1}镜（${shot.durationSeconds}秒）：画面=${shot.visual || "空"} | 台词=${shot.dialogue || "无"} | 声音=${shot.sound || "无"}`,
-  ).join("\n");
+  // 局部修改带上开场和相邻片段。保留完整目标段、对白和绑定特征，不重复发送整篇原稿。
+  const context = shots.flatMap((shot, index) => {
+    if (focused && index !== 0 && Math.abs(index - targetIndex) > 1) return [];
+    const line = [
+      `第${shot.shotNumber || index + 1}镜 ${shot.durationSeconds}秒 ${shot.visual}`,
+      shot.dialogue && `对白 ${shot.dialogue}`,
+      shot.sound && `声音 ${shot.sound}`,
+      focused && shot.continuityNote,
+    ].filter(Boolean).join(" | ");
+    return [{ shot, line }];
+  });
+  const relevant = focused ? new Set(context.flatMap(({ shot }) =>
+    getShotReferences(shot, existingAssets).map(ref => ref.assetId))) : undefined;
+  const existingAssetLines = existingAssets
+    .filter(asset => !relevant || relevant.has(asset.id) || context.some(({ line }) => line.includes(asset.name)))
+    .map(asset => [`[${asset.kind}] ${asset.name}`, asset.lockedTraits, asset.description !== asset.lockedTraits && asset.description].filter(Boolean).join(" "));
 
-  const existingAssetLines = existingAssets.length
-    ? existingAssets.map(a => `- [${a.kind}] ${a.name}${a.description ? `：${a.description}` : ""}`).join("\n")
-    : "暂无";
-
-  const playfulInstruction = spec.playfulMode === "none"
-    ? "纯正剧风格，不添加 Q 版角色或系统弹窗。"
-    : spec.playfulMode === "chibi_sidekick"
+  const playfulInstruction = spec.playfulMode === "chibi_sidekick"
       ? "请在资产中为主角新增一个 Q 版吐槽小人（设置 parentAssetName 指向主角），并在合适镜头让它出场制造趣味反差。"
       : spec.playfulMode === "system_hud"
         ? "请在资产中新增一个半透明悬浮系统光幕道具（kind=prop），在关键转折镜头弹出趣味文字提示。"
         : "同时启用 Q 版吐槽小人（绑定主角母图）与悬浮系统光幕道具，增强喜剧节奏。";
 
-  let taskBlock = "";
-  if (spec.mode === "ending_only") {
-    const last = shots.at(-1);
-    taskBlock = [
-      `任务模式：只改写最后一镜（第 ${last?.shotNumber || shots.length} 镜），前面 ${Math.max(0, shots.length - 1)} 镜保持原意不改。`,
-      `结尾调整方向：${KICKOFF_ENDING_LABELS[spec.endingTone].label}（${KICKOFF_ENDING_LABELS[spec.endingTone].hint}）。`,
-      `请只输出 1 条 shots（即改写后的最后一镜），如需新增关键道具可列在 assets 中。`,
-    ].join("\n");
-  } else if (spec.mode === "polish_shot" && spec.targetShotId) {
-    const idx = Math.max(0, shots.findIndex(s => s.id === spec.targetShotId));
-    const target = shots[idx]!;
-    taskBlock = [
-      `任务模式：仅润色第 ${target.shotNumber || idx + 1} 镜，使动作更具体、更有画面感且衔接上下文，不改动其他镜头。`,
-      `当前该镜内容：画面="${target.visual}"，台词="${target.dialogue}"，时长=${target.durationSeconds}秒。`,
-      `请只输出 1 条 shots（即润色后的该镜）。`,
-    ].join("\n");
-  } else {
-    taskBlock = [
-      `任务模式：根据创意与开工规格，展开为一套完整可拍的分镜方案。`,
-      keepTiming ? `逐镜保留原稿的 ${targetCount} 个镜头、顺序、各镜时长、分拍和对白时间点，合计 ${spec.targetTotalSeconds} 秒。`
-        : `严格按顺序输出 ${targetCount} 镜，各镜时长（秒）依次为 ${originalDurations?.join("、")}，总计 ${spec.targetTotalSeconds} 秒。`,
-      !keepTiming && targetCount >= 3
-        ? `第 1 镜让观众看见主角想做的事。第 ${Math.ceil(targetCount / 2)} 镜给出一次可见的变化，最后一镜拍出结果。相邻两镜不要重演同一个动作。` : "",
-      `结尾方向：${KICKOFF_ENDING_LABELS[spec.endingTone].label}（${KICKOFF_ENDING_LABELS[spec.endingTone].hint}）。`,
-    ].join("\n");
-  }
-
+  const tone = KICKOFF_ENDING_LABELS[spec.endingTone];
+  const task = focused
+    ? `仅${spec.mode === "ending_only" ? "改写结尾" : "润色"}第${shots[targetIndex]!.shotNumber || targetIndex + 1}镜，返回一镜。`
+    : keepTiming
+      ? `保留原稿 ${targetCount} 镜，依次 ${originalDurations?.join("、")} 秒。保持顺序、分拍和对白时间点。`
+      : `输出 ${targetCount} 镜，依次 ${originalDurations?.join("、")} 秒。`;
+  const original = source.trim();
+  const redundant = !focused && !originalTiming && original && shots.length > 0 &&
+    shots.every(shot => !shot.userEdited && !shot.dialogue && !shot.sound && shot.visual.trim()) &&
+    shots.map(shot => shot.visual).join("").replace(/\s/g, "") === parseStoryIdea(original).text.replace(/\s/g, "");
   const userPrompt = [
-    taskBlock,
-    `视觉画风：${spec.stylePrompt || "自然写实"}`,
-    `画面比例：${spec.ratio}`,
-    `叙事节奏：${KICKOFF_PACE_LABELS[spec.pace]}`,
-    `趣味表现：${playfulInstruction}`,
-    spec.extraNote.trim() ? `作者补充要求：${spec.extraNote.trim()}` : "",
-    "",
-    "【创作原稿】",
-    source.trim() || existingShotLines,
-    "",
-    "【当前分镜草稿】",
-    existingShotLines,
-    "",
-    "【已有项目素材】",
-    existingAssetLines,
+    task,
+    spec.mode !== "polish_shot" && `结尾 ${tone.label}，${tone.hint}`,
+    [spec.stylePrompt || "自然写实", spec.ratio, KICKOFF_PACE_LABELS[spec.pace]].join(" · "),
+    spec.playfulMode !== "none" && playfulInstruction,
+    spec.extraNote.trim() && `作者要求 ${spec.extraNote.trim()}`,
+    original && (!focused || (original.length <= 160 && !context.some(({ shot }) => shot.visual.trim() === original))) && `原稿\n${original}`,
+    !redundant && context.length && `当前片段\n${context.map(item => item.line).join("\n")}`,
+    existingAssetLines.length && `已有素材\n${existingAssetLines.join("\n")}`,
   ].filter(Boolean).join("\n");
 
   return { systemPrompt, userPrompt, originalDurations, rejectRepetition: spec.mode === "expand" && !originalTiming };

@@ -63,6 +63,7 @@ import {
   parseOpeningAlternatives,
   parseSingleEndingAlternative,
   type EndingAlternative,
+  type EditTarget,
   type NaturalEditPlan,
   type OpeningAlternative,
 } from "./storyDirector";
@@ -288,7 +289,7 @@ export function useStoryProduction(options: {
       if (shot.endFrame) lastFrame = { path: shot.endFrame, mimeType: mimeTypeForPath(shot.endFrame) };
     }
 
-    const prompt = buildShotVideoPrompt(shot, assets.value, config);
+    const prompt = buildShotVideoPrompt(shot, assets.value, { ...config, generateAudio: spec.generateAudio }, shots.value);
     if (!hasShotContent(shot)) throw new Error("请先填写画面描述再生成视频");
 
     const referenceOrder: NonNullable<NodeVideoRequest["referenceOrder"]> = modeCheck.useStartEnd
@@ -1157,13 +1158,18 @@ export function useStoryProduction(options: {
   }
 
   async function generateDirectorEdit(options: {
+    target?: EditTarget;
     instruction: string;
     modelKey: string;
     signal?: AbortSignal;
   }): Promise<NaturalEditPlan> {
     if (!options.instruction.trim()) throw new Error("请输入想修改的内容");
+    const { target } = options;
+    const draft = shots.value.map((shot, i) => target?.id === shot.id
+      ? { ...shot, ...target, shotNumber: shot.shotNumber || i + 1 } : shot);
     const { systemPrompt, userPrompt } = buildNaturalEditPrompts({
       instruction: options.instruction,
+      target,
       shots: shots.value,
       assets: assets.value,
       production: production.value,
@@ -1174,7 +1180,7 @@ export function useStoryProduction(options: {
       prompt: userPrompt,
       signal: options.signal,
     });
-    return parseNaturalEditPlan(result.text, options.instruction, shots.value);
+    return parseNaturalEditPlan(result.text, options.instruction, draft, target?.id);
   }
 
   async function storeVoice(shotId: string, path: string, line?: VoiceLine) {

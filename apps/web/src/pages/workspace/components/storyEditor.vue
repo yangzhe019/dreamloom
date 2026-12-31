@@ -4,7 +4,7 @@
       <div class="project">
         <button type="button" aria-label="返回首页" title="返回首页" @click="router.push('/home')"><icon-arrow-left :size="20" /></button>
         <strong :title="title">{{ title }}</strong>
-        <span class="episode">第 {{ episodeNumber }} 集</span>
+        <span v-if="episodeNumber > 1" class="episode">第 {{ episodeNumber }} 集</span>
       </div>
       <div class="tools">
         <div v-if="current && !preview" class="viewSwitch" role="tablist" aria-label="创作视图切换">
@@ -19,7 +19,7 @@
         <button v-if="!preview && viewMode === 'storyboard'" type="button" aria-label="撤销" title="撤销" :disabled="!undoStack.length" @click="restoreEdit()"><icon-arrow-back-up :size="17" /></button>
         <button v-if="!preview && viewMode === 'storyboard'" type="button" aria-label="重做" title="重做" :disabled="!redoStack.length" @click="restoreEdit(true)"><icon-arrow-forward-up :size="17" /></button>
         <button v-if="!preview && viewMode === 'storyboard' && (selectedVideoModel || adoptedCount || pendingChoices.length)" type="button" @click="startPreview()"><icon-player-play :size="16" />{{ adoptedCount ? '粗剪连播' : '预演我的故事' }}</button>
-        <button v-if="preview" type="button" class="primary" @click="exitPreview"><icon-edit :size="16" />{{ viewMode === 'simple' ? '返回极简成片' : '返回分镜卡' }}</button>
+        <button v-if="preview" type="button" class="primary" @click="exitPreview"><icon-edit :size="16" />{{ viewMode === 'simple' ? '返回编辑' : '返回分镜卡' }}</button>
         <button v-if="!preview && viewMode === 'storyboard' && advanced" type="button" :disabled="creatingSequel" title="新建下一集并自动继承全部角色、场景、音色与画风设置" @click="startNextEpisode">
           <icon-playlist-add :size="16" />{{ creatingSequel ? '创建中…' : '续拍下一集' }}
         </button>
@@ -152,6 +152,7 @@
     <section v-if="current && preview" class="previewShell">
       <div
         class="stage"
+        :style="{ '--frameRatio': production.ratio.replace(':', ' / ') }"
         :class="[
           { illustrated: !!previewImage || !!adoptedVideoVersion(current), storyCardStage: !adoptedVideoVersion(current) },
           !adoptedVideoVersion(current) ? `theme-${production.styleId}` : '',
@@ -185,18 +186,18 @@
           <div class="ambientOrb orbB"></div>
           <div class="storyCardFrame"></div>
         </div>
-        <span class="counter">
-          第 {{ previewIndex + 1 }} / {{ previewShots.length }} 段 · {{ previewCut ? '当前剪辑' : adoptedVideoVersion(current) ? '粗剪连播' : previewBeatRole(previewIndex, previewShots.length) }}
+        <span v-if="previewShots.length > 1 || !adoptedVideoVersion(current)" class="counter">
+          {{ previewShots.length > 1 ? `${previewIndex + 1} / ${previewShots.length}` : "预演" }}
         </span>
         <span v-if="!adoptedVideoVersion(current)" class="styleChipBadge">
           {{ previewStyleLabel }} · {{ production.ratio }}
         </span>
         <div v-if="!adoptedVideoVersion(current) || previewCaption" class="stageText" :class="{ videoOverlay: !!adoptedVideoVersion(current), cardContent: !adoptedVideoVersion(current) }">
-          <div v-if="!adoptedVideoVersion(current) && previewShotCharacters.length" class="cardCastRow">
+          <div v-if="viewMode !== 'simple' && !adoptedVideoVersion(current) && previewShotCharacters.length" class="cardCastRow">
             <span v-for="charName in previewShotCharacters" :key="charName" class="castPill">{{ charName }}</span>
           </div>
           <p v-if="!adoptedVideoVersion(current)" class="storyBeatLine">{{ formatSimpleShotCaption(current.visual) }}</p>
-          <div v-if="!adoptedVideoVersion(current) && (current.shotSize || current.cameraMove || current.sound)" class="stageNotes">
+          <div v-if="viewMode !== 'simple' && !adoptedVideoVersion(current) && (current.shotSize || current.cameraMove || current.sound)" class="stageNotes">
             <span v-if="current.shotSize || current.cameraMove">{{ [current.shotSize, current.cameraMove].filter(Boolean).join(' · ') }}</span>
             <span v-if="current.sound">声音氛围 · {{ current.sound.replace(/^(?:音效|环境声|音画同步设计)[：:]\s*/, '') }}</span>
           </div>
@@ -221,20 +222,20 @@
 
       <progress class="progress" :value="playPosition" :max="previewTotal" aria-label="故事预览进度" />
       <div class="transport">
-        <button type="button" aria-label="上一镜" :disabled="previewIndex <= 0" @click="jump(previewIndex - 1)"><icon-player-skip-back :size="19" /></button>
+        <button v-if="previewShots.length > 1" type="button" aria-label="上一镜" :disabled="previewIndex <= 0" @click="jump(previewIndex - 1)"><icon-player-skip-back :size="19" /></button>
         <button type="button" class="primary" @click="togglePlay">
           <icon-player-pause v-if="playing" :size="17" /><icon-player-play v-else :size="17" />
           {{ playing ? '暂停' : ended ? '重播' : '继续' }}
         </button>
-        <button type="button" aria-label="下一镜" :disabled="previewIndex >= previewShots.length - 1" @click="jump(previewIndex + 1)"><icon-player-skip-forward :size="19" /></button>
+        <button v-if="previewShots.length > 1" type="button" aria-label="下一镜" :disabled="previewIndex >= previewShots.length - 1" @click="jump(previewIndex + 1)"><icon-player-skip-forward :size="19" /></button>
         <button
-          v-if="!previewCut && hasUnshotPreviewCards"
+          v-if="!previewCut && previewShots.length > 1 && hasUnshotPreviewCards"
           type="button"
           class="pillBtn"
           :title="fastStoryPreview ? '当前每张未拍故事卡快速播放 3 秒，点击可切换为按计划时长播放' : '当前按计划时长播放，点击可切换为每段 3 秒快速故事卡片预览'"
           @click="toggleFastStoryPreview"
         >
-          {{ fastStoryPreview ? '快览 3秒/段' : '按原时长播' }}
+          {{ fastStoryPreview ? '恢复原时长' : '快速预览' }}
         </button>
         <select v-if="hasDubbing" v-model="audioMode" aria-label="预演和导出音轨">
           <option value="voiceover">优先配音</option><option value="original">原声</option>
@@ -246,13 +247,13 @@
         </button>
         <button type="button" class="pillBtn" @click="editCurrentFromPreview"><icon-edit :size="15" />{{ viewMode === 'simple' ? '修改这一段' : '定位修改此镜' }}</button>
         <button v-if="!adoptedCount && !previewImage" type="button" class="pillBtn" @click="openAssetsFromPreview">
-          <icon-users :size="15" />{{ selectedImageModel ? '添加主角图' : '上传主角图（免费）' }}
+          <icon-users :size="15" />添加参考图
         </button>
         <span>{{ ended ? Math.round(previewTotal) : Math.floor(playPosition) }} / {{ Math.round(previewTotal) }} 秒</span>
       </div>
       <p v-if="previewCut" class="footnote">只连播已选的 {{ previewShots.length }} 段，按裁切后的时长播放。片头、转场和配乐在合成时加入。</p>
-      <p v-else class="footnote">
-        {{ adoptedCount ? '已拍片段按真实片长播放，未拍片段展示动态故事卡片。' : '免费动态故事预览：点击上方节点可直跳开场、转折与结尾；上传参考图无需 Key，AI 定妆使用你的生图模型额度。' }}
+      <p v-else-if="hasUnshotPreviewCards" class="footnote">
+        {{ fastStoryPreview && previewShots.length > 1 ? "未拍片段每段快放最多 3 秒。" : "未拍片段用文字和参考图预演节奏。" }}
       </p>
     </section>
 
@@ -267,7 +268,6 @@
         :source="source"
         :storySummary="storySummary"
         :targetSeconds="targetSeconds"
-        :autoExpand="autoExpand"
         :lastExport="lastExport"
         :projectCoverPath="projectCoverPath"
         :onSaveProjectCover="saveProjectCover"
@@ -293,7 +293,7 @@
         :onGenerateStoryPlan="(spec, modelKey) => generateStoryPlan({ spec, modelKey, source })"
         :onGenerateAssetImage="generateAssetImage"
         :onGenerateAllMissingAssets="generateAllMissingAssets"
-        :onGenerateDirectorEdit="(instruction, modelKey) => generateDirectorEdit({ instruction, modelKey })"
+        :onGenerateDirectorEdit="(instruction, modelKey, target) => generateDirectorEdit({ instruction, modelKey, target })"
         :onGenerateMissingVoiceLines="generateMissingVoiceLines"
         :onRecommendCovers="recommendSmartCovers"
         @changeStyle="onStyleChange"
@@ -306,7 +306,6 @@
         @restoreRevision="handleRestoreStoryRevision"
         @updateAssetImage="updateSingleAssetImage"
         @updateShotTrim="handleShotTrimUpdate"
-        @clearAutoExpand="setStoryMeta({ autoExpand: false })"
         @exportReady="setStoryMeta({ lastExport: $event })"
         @requestGenerate="requestGenerateShots($event.shotIds, $event.forceIncludeAdopted, $event.quality)"
         @resumeQueuedShots="handleResumeQueuedShots"
@@ -483,7 +482,7 @@
                 :value="shot.visual"
                 rows="3"
                 placeholder="这一镜里发生了什么？可用 @素材名 锁定角色与道具"
-                @input="updateShot(shot.id, { visual: ($event.target as HTMLTextAreaElement).value }, 'visual')"
+                @input="updateShot(shot.id, { userEdited: true, visual: ($event.target as HTMLTextAreaElement).value }, 'visual')"
                 @blur="finishEdit"
               />
 
@@ -512,7 +511,7 @@
                   :value="shot.dialogue"
                   placeholder="没有对白可以留空"
                   title="每行一句，可写作「人物名：台词」。按回车换行。"
-                  @input="updateShot(shot.id, { dialogue: ($event.target as HTMLTextAreaElement).value }, 'dialogue')"
+                  @input="updateShot(shot.id, { userEdited: true, dialogue: ($event.target as HTMLTextAreaElement).value }, 'dialogue')"
                   @blur="finishEdit"
                 />
               </div>
@@ -714,7 +713,7 @@
                   class="continuityInput"
                   :value="shot.continuityNote || ''"
                   placeholder="可选，如：红围巾已淋湿 / 手里已拿着纸飞机"
-                  @change="updateShot(shot.id, { continuityNote: ($event.target as HTMLInputElement).value.trim() || undefined })"
+                  @change="updateShot(shot.id, { userEdited: true, continuityNote: ($event.target as HTMLInputElement).value.trim() || undefined })"
                 />
               </div>
               <details v-if="voiceLines(shot).length" class="lineVoices">
@@ -1042,6 +1041,7 @@ import {
   STORY_STYLE_PRESETS,
   assetPattern,
   buildShotVideoPrompt,
+  planVideoSpec,
   captureVideoFrameBlob,
   extractInlineAssetSegments,
   getShotReferences,
@@ -1080,7 +1080,7 @@ const workspaceStore = useWorkspaceStore();
 const openSettingsPanel = inject<((id: string) => void) | undefined>("openSettingsPanel", undefined);
 
 const {
-  files, source, episodeNumber, viewMode, storySummary, targetSeconds, autoExpand, lastExport, projectCoverPath, saveProjectCover,
+  files, source, episodeNumber, viewMode, storySummary, targetSeconds, lastExport, projectCoverPath, saveProjectCover,
   persistedQueueItems, setPersistedQueueItems, storyRevisions, saveStoryRevision, restoreStoryRevision,
   shots, assets, production, selected, current, dirty, loadError, saveError,
   load, downloadDraft, flushSave, cancelSave, finishEdit, select, replace, updateShot, patchShotSystem,
@@ -1385,7 +1385,7 @@ function handleReviewReshoot(payload: { shotIds: string[]; promptHints?: Record<
     for (const [shotId, hint] of Object.entries(payload.promptHints)) {
       const shot = shots.value.find(item => item.id === shotId);
       if (!shot || !hint.trim()) continue;
-      const base = shot.promptOverride?.trim() || buildShotVideoPrompt(shot, assets.value, production.value);
+      const base = shot.promptOverride?.trim() || compiledPrompt(shot);
       if (!base.includes(hint.trim())) {
         updateShot(shotId, { promptOverride: `${base}\n审片纠偏要求：${hint.trim()}` });
       }
@@ -1402,23 +1402,21 @@ function handleSimpleShotUpdate(payload: { shotId: string; visual?: string; dial
   if (payload.dialogue !== undefined) patch.dialogue = payload.dialogue;
   if (payload.durationSeconds !== undefined && validDuration(payload.durationSeconds)) {
     patch.durationSeconds = seconds(payload.durationSeconds);
+    if (targetSeconds.value !== undefined) setStoryMeta({ targetSeconds: undefined });
   }
   updateShot(payload.shotId, patch);
   ElMessage.success("已更新该段内容并开启改稿保护，其他段落保持不变");
 }
 
-function handleSimpleReplaceShots(payload: { shots: StoryShot[]; summary?: string; targetSeconds?: number; revisionLabel?: string }) {
+function handleSimpleReplaceShots(payload: { shots: StoryShot[]; targetSeconds?: number; revisionLabel: string }) {
   if (shots.value.some(shot => protectedShot(shot))) {
     return ElMessage.warning("请先等待或核对正在拍摄的段落，再调整故事方案");
   }
-  saveStoryRevision(payload.revisionLabel || "创意调整前");
-  if (payload.summary !== undefined || payload.targetSeconds !== undefined) {
-    setStoryMeta({
-      ...(payload.summary !== undefined ? { summary: payload.summary } : {}),
-      ...(payload.targetSeconds !== undefined ? { targetSeconds: payload.targetSeconds } : {}),
-    });
-  }
-  replace(payload.shots, payload.shots[0]?.id ?? selected.value);
+  saveStoryRevision(payload.revisionLabel);
+  if (payload.targetSeconds !== undefined) setStoryMeta({ targetSeconds: payload.targetSeconds });
+  const focus = payload.targetSeconds ? payload.shots[0] : payload.shots.at(-1);
+  replace(payload.shots, focus?.id ?? selected.value);
+  ElMessage.success(payload.targetSeconds ? `已精简到 ${payload.targetSeconds} 秒` : "已换好结尾，前面的画面保持不变");
 }
 
 function handleRestoreStoryRevision(revisionId: string) {
@@ -1472,7 +1470,7 @@ function applyKickoffPlan(payload: {
     ratio: payload.spec.ratio,
     ...(payload.plan.visualBible ? { visualBible: payload.plan.visualBible } : {}),
   });
-  if (payload.plan.summary) setStoryMeta({ summary: payload.plan.summary, autoExpand: false });
+  if (payload.plan.summary) setStoryMeta({ summary: payload.plan.summary });
   setAssets(result.assets);
   const nextSelected = payload.applyMode === "target_only" && payload.plan.targetShotId
     ? payload.plan.targetShotId
@@ -1516,7 +1514,10 @@ function inlineMentions(shot: StoryShot) {
 }
 
 function compiledPrompt(shot: StoryShot) {
-  return buildShotVideoPrompt(shot, assets.value, production.value);
+  const model = selectedVideoModel.value;
+  const config = production.value;
+  const generateAudio = model ? planVideoSpec(shot, model, config, reviewQuality.value).spec.generateAudio : config.generateAudio;
+  return buildShotVideoPrompt(shot, assets.value, { ...config, generateAudio }, shots.value);
 }
 
 function togglePromptPreview(shotId: string) {
@@ -2032,7 +2033,7 @@ function setShotDuration(shot: StoryShot, event: Event) {
     return ElMessage.warning("请输入有效时长，最短 0.001 秒");
   }
   input.value = String(durationSeconds);
-  if (durationSeconds !== shot.durationSeconds) updateShot(shot.id, { durationSeconds });
+  if (durationSeconds !== shot.durationSeconds) updateShot(shot.id, { durationSeconds, userEdited: true });
 }
 
 function splitShotAt(index: number) {
@@ -2090,7 +2091,7 @@ function appendIdeas() {
 // 分镜预演 & 动态故事卡片 & 带声粗剪连播控制
 const preview = ref(false);
 const previewCut = ref(false);
-const fastStoryPreview = ref(true);
+const fastStoryPreview = ref(false);
 const previewShots = computed(() => previewCut.value ? shots.value.filter(shot => adoptedVideoVersion(shot)) : shots.value);
 const previewIndex = computed(() => previewShots.value.findIndex(shot => shot.id === current.value?.id));
 const hasUnshotPreviewCards = computed(() => previewShots.value.some(shot => !adoptedVideoVersion(shot) && !shot.audioPath));
@@ -2172,7 +2173,7 @@ function baseDuration(shot: StoryShot) {
 }
 
 function playLength(shot: StoryShot) {
-  if (!adoptedVideoVersion(shot) && !shot.audioPath && fastStoryPreview.value && !previewCut.value) {
+  if (!adoptedVideoVersion(shot) && !shot.audioPath && fastStoryPreview.value && previewShots.value.length > 1 && !previewCut.value) {
     return Math.min(3, Math.max(2, shot.durationSeconds));
   }
   return Math.max(adoptedVideoVersion(shot) ? 0.5 : 0, seconds(baseDuration(shot) + (shot.tailHoldSeconds || 0)));
@@ -3281,9 +3282,15 @@ onScopeDispose(() => {
   gap: 14px;
   .stage {
     position: relative;
-    min-height: 390px;
-    border-radius: 20px;
-    padding: 48px 32px;
+    box-sizing: border-box;
+    flex: none;
+    align-self: center;
+    width: min(100%, calc(clamp(336px, 100dvh - 325px, 760px) * var(--frameRatio)));
+    aspect-ratio: var(--frameRatio);
+    min-height: 0;
+    border-radius: 18px;
+    padding: 44px 12px 22px;
+    container-type: inline-size;
     background: var(--el-bg-color-overlay);
     border: 1px solid var(--el-border-color-lighter);
     display: flex;
@@ -3363,8 +3370,11 @@ onScopeDispose(() => {
     .stageText {
       position: relative;
       z-index: 2;
-      max-width: 680px;
-      padding: 18px 24px;
+      max-width: min(680px, 100%);
+      max-height: 100%;
+      overflow: auto;
+      overflow-wrap: anywhere;
+      padding: clamp(10px, 4cqw, 22px);
       border-radius: 16px;
       background: rgba(0, 0, 0, 0.45);
       backdrop-filter: blur(6px);
@@ -3388,7 +3398,7 @@ onScopeDispose(() => {
           color: #fef3c7;
         }
       }
-      p { margin: 0; font-size: 20px; line-height: 1.72; }
+      p { margin: 0; font-size: clamp(14px, 6cqw, 20px); line-height: 1.72; }
       .storyBeatLine { font-weight: 500; letter-spacing: 0.01em; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); }
       .stageNotes {
         display: flex;
@@ -3445,7 +3455,11 @@ onScopeDispose(() => {
     from { transform: translate(0, 0) scale(1); }
     to { transform: translate(-18px, 14px) scale(1.12); }
   }
-  .progress { width: 100%; height: 6px; }
+  .progress { width: 100%; height: 5px; accent-color: var(--accent-text); }
+  @container (max-width: 215px) {
+    .stage .counter { left: 10px; padding: 4px 7px; }
+    .stage .styleChipBadge { right: 10px; padding-inline: 6px; }
+  }
   .transport {
     display: flex;
     flex-wrap: wrap;

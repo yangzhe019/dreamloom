@@ -1,41 +1,21 @@
 <template>
   <div class="simpleStudio">
-    <!-- 顶部极简三步引导条（无分镜术语） -->
     <nav class="stepNav" aria-label="三步成片进度">
-      <button
-        type="button"
-        class="stepPill"
-        :class="{ active: activeStep === 'plan', done: shots.length > 0 && allAssetsReady }"
-        @click="manualStep = 'plan'"
-      >
-        <span class="stepNum">1</span>
-        <span>创意与主角定妆</span>
+      <button type="button" class="stepPill" :aria-current="activeStep === 'plan' ? 'step' : undefined" @click="manualStep = 'plan'">
+        <span class="stepNum">1</span>故事
       </button>
       <span class="stepLine" aria-hidden="true"></span>
-      <button
-        type="button"
-        class="stepPill"
-        :class="{ active: activeStep === 'produce', done: adoptedCount === shots.length && shots.length > 0 }"
-        @click="manualStep = 'produce'"
-      >
-        <span class="stepNum">2</span>
-        <span>试拍与生成</span>
-        <small v-if="shots.length">{{ readyOrAdoptedCount }}/{{ shots.length }}</small>
+      <button type="button" class="stepPill" :aria-current="activeStep === 'produce' ? 'step' : undefined" @click="manualStep = 'produce'">
+        <span class="stepNum">2</span>拍摄
+        <small v-if="readyOrAdoptedCount && shots.length > 1">{{ readyOrAdoptedCount }}/{{ shots.length }}</small>
       </button>
       <span class="stepLine" aria-hidden="true"></span>
-      <button
-        type="button"
-        class="stepPill"
-        :class="{ active: activeStep === 'cinema', done: !!activeExportInfo && !needsUpdate && !activeExportInfo.isPreview }"
-        :disabled="adoptedCount === 0 && !activeExportInfo"
-        @click="manualStep = 'cinema'"
-      >
-        <span class="stepNum">3</span>
-        <span>影院成片与修改</span>
+      <button type="button" class="stepPill" :aria-current="activeStep === 'cinema' ? 'step' : undefined"
+        :disabled="!adoptedCount && !activeExportInfo" @click="manualStep = 'cinema'">
+        <span class="stepNum">3</span>成片
       </button>
     </nav>
 
-    <!-- ==================== 第 1 步：创意与主角定妆 ==================== -->
     <section v-if="activeStep === 'plan'" class="stagePanel">
       <!-- 自动构思故事中 -->
       <div v-if="planningStory" class="planningCard">
@@ -45,91 +25,93 @@
       </div>
 
       <template v-else>
-        <!-- 故事创意卡 -->
         <article class="heroCard">
           <div class="heroTop">
-            <div>
-              <span class="eyebrow">你的创意方案</span>
-              <h2>{{ title }}</h2>
-            </div>
+            <h2>故事草稿<span>{{ totalSeconds }} 秒<template v-if="shots.length > 1"> · {{ shots.length }} 段</template></span></h2>
             <div class="quickTags">
               <label class="pillSelect" title="切换整部短片画风">
-                <span>画风</span>
-                <select :value="production.styleId" @change="emit('changeStyle', ($event.target as HTMLSelectElement).value)">
+                <select aria-label="画风" :value="production.styleId" @change="emit('changeStyle', ($event.target as HTMLSelectElement).value)">
                   <option v-for="preset in STORY_STYLE_PRESETS" :key="preset.id" :value="preset.id">{{ preset.shortLabel }}</option>
                 </select>
               </label>
               <label class="pillSelect" title="切换成片横竖屏">
-                <span>画幅</span>
-                <select :value="production.ratio" @change="emit('changeRatio', ($event.target as HTMLSelectElement).value as StoryProductionConfig['ratio'])">
+                <select aria-label="画幅" :value="production.ratio" @change="emit('changeRatio', ($event.target as HTMLSelectElement).value as StoryProductionConfig['ratio'])">
                   <option value="9:16">竖屏 9:16</option>
                   <option value="16:9">横屏 16:9</option>
                   <option value="1:1">方形 1:1</option>
                 </select>
               </label>
-              <span class="metaChip">
-                <template v-if="targetSeconds && Math.abs(targetSeconds - totalSeconds) >= 2">
-                  目标 {{ targetSeconds }} 秒 · 当前 {{ totalSeconds }} 秒 · {{ shots.length }} 段
-                </template>
-                <template v-else>
-                  约 {{ totalSeconds }} 秒 · {{ shots.length }} 段画面
-                </template>
-              </span>
             </div>
           </div>
-
-          <p class="storyLead">{{ displaySummary }}</p>
-
-          <div v-if="planError" class="inlineAlert warn">{{ planError }}</div>
+          <div v-if="targetSeconds && Math.abs(targetSeconds - totalSeconds) >= 2" class="inlineAlert warn">目标时长 {{ targetSeconds }} 秒，当前 {{ totalSeconds }} 秒。</div>
+          <ol ref="outline" class="outlineList">
+            <li v-for="(shot, idx) in visibleShots" :key="shot.id">
+              <button type="button" :aria-label="`修改第 ${idx + 1} 段`" @click="openQuickEdit(shot.id)">
+                <span v-if="shots.length > 1" class="idxBadge">{{ String(shot.shotNumber || idx + 1).padStart(2, '0') }}</span>
+                <span class="outlineText">
+                  {{ formatSimpleShotCaption(shot.visual, '点此补充画面') }}
+                  <small v-if="shot.dialogue">{{ shot.dialogue }}</small>
+                  <small v-if="shot.userEdited" class="editedBadge" title="更换创意时会默认保留">已手动修改</small>
+                </span>
+                <span v-if="shots.length > 1" class="secBadge">{{ shot.durationSeconds }} 秒</span>
+                <icon-pencil :size="16" aria-hidden="true" />
+              </button>
+            </li>
+          </ol>
 
           <div class="heroQuickActions">
-            <el-button size="small" type="primary" @click="emit('startPreview')">
-              <icon-player-play :size="15" />动态故事预览（免费）
-            </el-button>
-            <el-button v-if="shots.length >= 2" size="small" :loading="planningStory" @click="handleQuickSwitchEnding">
-              {{ languageModels.length ? "AI 换个结尾" : "换个结尾" }}
-            </el-button>
-            <el-button v-if="shots.length >= 2" size="small" :loading="planningStory" @click="handleQuickMakeFunnier">
-              {{ languageModels.length ? "AI 再有趣一点" : "再有趣一点" }}
-            </el-button>
-            <el-button
-              v-if="languageModels.length"
-              size="small"
-              :loading="planningStory"
-              @click="runAutoExpand()"
-            >
-              <icon-sparkles :size="15" />{{ shots.length <= 2 ? 'AI 扩写完整故事' : 'AI 换一版构思' }}
-            </el-button>
-            <el-button
-              v-if="canTrimToCompactDuration"
-              size="small"
-              @click="applyCompactDuration"
-            >
-              精简为 {{ recommendedDurationInfo.seconds }} 秒紧凑版
-            </el-button>
-            <el-button v-if="remainingShotIds.length && (selectedVideoModel || readyOrAdoptedCount || !trialShot)" size="small" :loading="uploading" :title="importHint" @click="emit('importVideos')">
-              {{ uploading ? '正在导入…' : '导入已有视频' }}
-            </el-button>
-            <button v-if="!languageModels.length" type="button" class="textAction" @click="emit('openLanguageSettings')">设置 AI 编剧（可选）</button>
+            <button v-if="shots.length > 3" type="button" class="textAction" :aria-expanded="fullStory" @click="fullStory = !fullStory">
+              {{ fullStory ? "收起" : `展开其余 ${shots.length - 3} 段` }}
+            </button>
+            <button v-if="shots.length === 1 && !languageModels.length" type="button" class="textAction" @click="openQuickEdit(shots[0]!.id)">
+              <icon-pencil :size="16" />修改故事
+            </button>
+            <button v-else type="button" class="textAction" :aria-expanded="adjustingStory" @click="adjustingStory = !adjustingStory">
+              <icon-adjustments-horizontal :size="16" />调整故事
+            </button>
+            <button v-if="!assets.length" type="button" class="textAction" @click="emit('openAssets')">
+              <icon-photo :size="16" />添加参考图
+            </button>
+            <button v-if="selectedVideoModel || hasShootingActivity" type="button" class="textAction" @click="emit('startPreview')">
+              <icon-player-play :size="16" />本地预演
+            </button>
           </div>
 
-          <div v-if="languageModels.length" class="writerChoice">
-            <label v-if="languageModels.length > 1 || (languageModels.length && !selectedWriter)" class="pillSelect">
-              <span>编剧</span>
-              <select v-model="selectedTextModelKey" :disabled="planningStory">
-                <option v-if="!selectedWriter" disabled :value="selectedTextModelKey">原模型不可用，请重选</option>
-                <option v-for="m in languageModels" :key="getNodeModelKey(m)" :value="getNodeModelKey(m)">
-                  {{ m.providerLabel || m.providerId }} · {{ m.label }}
-                </option>
-              </select>
-            </label>
-            <span v-if="selectedWriter">AI 改稿会使用{{ selectedWriter.providerLabel || selectedWriter.providerId }}的模型额度</span>
+          <div v-if="adjustingStory" class="adjustments">
+            <div v-if="languageModels.length" class="writerChoice">
+              <label v-if="languageModels.length > 1 || !selectedWriter" class="pillSelect">
+                <span>编剧</span>
+                <select v-model="selectedTextModelKey" :disabled="planningStory">
+                  <option v-if="!selectedWriter" disabled :value="selectedTextModelKey">原模型不可用，请重选</option>
+                  <option v-for="m in languageModels" :key="getNodeModelKey(m)" :value="getNodeModelKey(m)">
+                    {{ m.providerLabel || m.providerId }} · {{ m.label }}
+                  </option>
+                </select>
+              </label>
+              <span v-if="selectedWriter">AI 改稿将使用 {{ selectedWriter.providerLabel || selectedWriter.providerId }} 的模型额度</span>
+            </div>
+            <div class="sectionBtns">
+              <el-button v-if="canTrimToCompactDuration" @click="applyCompactDuration">精简到 {{ recommendedDurationInfo.seconds }} 秒</el-button>
+              <template v-if="shots.length >= 2">
+                <el-button :disabled="planningStory || (!!languageModels.length && !selectedWriter)" @click="handleQuickSwitchEnding()">
+                  {{ languageModels.length ? "AI 换个结尾" : "换个结尾" }}
+                </el-button>
+                <el-button :disabled="planningStory || (!!languageModels.length && !selectedWriter)" @click="handleQuickSwitchEnding('funnier')">
+                  {{ languageModels.length ? "AI 让结尾更有趣" : "让结尾更有趣" }}
+                </el-button>
+              </template>
+              <el-button v-if="languageModels.length" :disabled="!selectedWriter" @click="runAutoExpand">
+                <icon-sparkles :size="15" />AI 润色全片
+              </el-button>
+              <button v-else type="button" class="textAction" @click="emit('openLanguageSettings')">设置 AI 编剧</button>
+            </div>
           </div>
+          <div v-if="planError" class="inlineAlert warn" role="alert">{{ planError }}</div>
 
           <!-- 创意调整后的版本保护条（关闭重开项目仍可一键恢复修改前版本） -->
           <div v-if="storyRevisions.length" class="revisionRestoreBar">
             <span>
-              已自动保存修改前草稿（最新：<strong>{{ storyRevisions[storyRevisions.length - 1]!.label }}</strong>，共 {{ storyRevisions.length }} 版）
+              已保存「{{ storyRevisions[storyRevisions.length - 1]!.label }}」的草稿
             </span>
             <div class="revBtns">
               <button
@@ -137,7 +119,7 @@
                 class="tinyBtn primary"
                 @click="emit('restoreRevision', storyRevisions[storyRevisions.length - 1]!.id)"
               >
-                撤回恢复上一版
+                恢复上一版
               </button>
               <select
                 v-if="storyRevisions.length > 1"
@@ -154,134 +136,86 @@
           </div>
         </article>
 
-        <!-- 主角与场景参考图 -->
-        <article class="lookbookCard">
-          <div class="sectionHead">
-            <div>
-              <h3>主角与关键画面定妆</h3>
-              <p v-if="!assets.length">
-                有主角照片可以先上传，帮助不同画面保持一致。没有照片也可以继续。
-              </p>
-              <p v-else-if="missingAssets.length">
-                还差 {{ missingAssets.length }} 张参考图。可免费上传照片，也可以直接试拍。
-                <span v-if="imageModel">AI 定妆会使用{{ imageModel.providerLabel || imageModel.providerId }}的生图额度。</span>
-              </p>
-              <p v-else class="readyHint">
-                已准备 {{ assets.length }} 张参考图，可在试拍时检查主角的外观和服饰。
-              </p>
-            </div>
+        <details v-if="assets.length" class="referencePanel">
+          <summary>
+            参考图 · 已添加 {{ assets.length - missingAssets.length }}/{{ assets.length }}
+            <span v-if="batchAssetRunning">正在生成…</span>
+          </summary>
+          <div class="lookbookCard">
+            <p v-if="missingAssets.length">
+              上传照片可帮助主角保持一致，也可以直接试拍。
+              <span v-if="imageModel">AI 生图会使用 {{ imageModel.providerLabel || imageModel.providerId }} 的额度。</span>
+            </p>
             <div class="sectionBtns">
               <el-button
                 v-if="missingAssets.length && imageModel"
-                type="primary"
                 :loading="batchAssetRunning"
                 @click="handleGenerateAllLooks"
               >
-                <icon-sparkles :size="15" />{{ batchAssetRunning ? '正在生成定妆照…' : `一键生成全部定妆照 (${missingAssets.length})` }}
+                <icon-sparkles :size="15" />{{ batchAssetRunning ? '正在生成定妆照…' : `生成缺少的 ${missingAssets.length} 张` }}
               </el-button>
               <el-button v-else-if="missingAssets.length && !imageModel" @click="emit('openMediaSettings')">
-                配置生图模型生成定妆照
+                设置生图模型
               </el-button>
-              <button type="button" class="textAction" @click="emit('openAssets')">管理/上传照片</button>
+              <button type="button" class="textAction" @click="emit('openAssets')">管理参考图</button>
+            </div>
+            <div class="lookGrid">
+              <div v-for="asset in assets" :key="asset.id" class="lookTile">
+                <div class="lookPreview">
+                  <button v-if="asset.image" type="button" class="imgBtn" title="点击查看大图" @click="openLightbox(asset)">
+                    <img :src="files.thumbnailUrl(asset.image, 512)" :alt="asset.name" />
+                  </button>
+                  <div v-else class="blankPreview">
+                    <div v-if="isAssetBusy(asset.id)" class="miniSpin"></div>
+                    <span v-else>{{ Array.from(asset.name)[0] || '角' }}</span>
+                    <small>{{ assetStatusLabel(asset.id) }}</small>
+                  </div>
+                  <span class="kindBadge" :class="asset.kind">{{ ASSET_KIND_LABELS[asset.kind] }}</span>
+                </div>
+                <div class="lookBody">
+                  <strong>{{ asset.name }}</strong>
+                  <p>{{ asset.lockedTraits || asset.description || (imageModel ? '可生成或上传参考图' : '可上传参考图') }}</p>
+                  <div class="lookBtns">
+                    <button
+                      v-if="imageModel"
+                      type="button"
+                      class="tinyBtn"
+                      :disabled="isAssetBusy(asset.id) || batchAssetRunning"
+                      @click="handleSingleLook(asset)"
+                    >
+                      {{ isAssetBusy(asset.id) ? '生成中…' : asset.image ? '换个样子' : '生成样子' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="tinyBtn"
+                      :disabled="isAssetBusy(asset.id) || batchAssetRunning"
+                      @click="triggerAssetUpload(asset.id)"
+                    >
+                      传照片
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <div v-if="assets.length" class="lookGrid">
-            <div v-for="asset in assets" :key="asset.id" class="lookTile">
-              <div class="lookPreview">
-                <button v-if="asset.image" type="button" class="imgBtn" title="点击查看大图" @click="openLightbox(asset)">
-                  <img :src="files.thumbnailUrl(asset.image, 512)" :alt="asset.name" />
-                </button>
-                <div v-else class="blankPreview">
-                  <div v-if="isAssetBusy(asset.id)" class="miniSpin"></div>
-                  <span v-else>{{ Array.from(asset.name)[0] || '角' }}</span>
-                  <small>{{ assetStatusLabel(asset.id) }}</small>
-                </div>
-                <span class="kindBadge" :class="asset.kind">{{ ASSET_KIND_LABELS[asset.kind] }}</span>
-              </div>
-              <div class="lookBody">
-                <strong>{{ asset.name }}</strong>
-                <p>{{ asset.lockedTraits || asset.description || '点击「生成样子」自动设计外观特征' }}</p>
-                <div class="lookBtns">
-                  <button
-                    v-if="imageModel"
-                    type="button"
-                    class="tinyBtn"
-                    :disabled="isAssetBusy(asset.id) || batchAssetRunning"
-                    @click="handleSingleLook(asset)"
-                  >
-                    {{ isAssetBusy(asset.id) ? '生成中…' : asset.image ? '换个样子' : '生成样子' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="tinyBtn"
-                    :disabled="isAssetBusy(asset.id) || batchAssetRunning"
-                    @click="triggerAssetUpload(asset.id)"
-                  >
-                    传照片
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <!-- 折叠的故事大纲（不打扰想零分镜出片的用户，想看或改其中一段随时展开） -->
-        <details class="outlineDisclosure" :open="shots.length <= 6">
-          <summary>
-            <span>查看故事大纲 · {{ shots.length }} 段</span>
-            <small>点任意段落可直接修改</small>
-          </summary>
-          <ol class="outlineList">
-            <li v-for="(shot, idx) in shots" :key="shot.id">
-              <span class="idxBadge">{{ String(shot.shotNumber || idx + 1).padStart(2, '0') }}</span>
-              <div class="outlineText">
-                <p>
-                  {{ formatSimpleShotCaption(shot.visual, '（待补充画面）') }}
-                  <span v-if="shot.userEdited" class="editedBadge" title="手动微调过的内容在切换创意方向时会默认保留">已微调 · 自动保护</span>
-                </p>
-                <small v-if="shot.dialogue">台词：{{ shot.dialogue }}</small>
-              </div>
-              <div class="outlineMeta">
-                <span class="secBadge">{{ shot.durationSeconds }}s</span>
-                <button type="button" class="tinyBtn" @click="openQuickEdit(shot.id)">修改</button>
-              </div>
-            </li>
-          </ol>
         </details>
 
-        <!-- 第 1 步底部明确主按钮 -->
         <footer class="stageActionBar">
           <div class="actionLeft">
-            <span v-if="!selectedVideoModel">{{ importHint }} 合成自己的素材无需配置模型。</span>
-            <span v-else-if="missingAssets.length && imageModel">用同一组参考图试拍，方便对比角色外观。</span>
-            <span v-else>
-              {{ trialShot ? '建议先看这段 · ' + trialShot.durationSeconds + ' 秒' : '可返回查看已拍画面' }}
-              <strong v-if="trialShot">{{ trialCaption }}</strong>
-            </span>
+            <span v-if="hasShootingActivity">已有拍摄记录，可接着上次的进度继续。</span>
+            <span v-else-if="!selectedVideoModel">本地预演不消耗额度。生成新画面需绑定视频模型。</span>
+            <span v-else>{{ selectedVideoModel.label }} · 提交前可确认画质和时长</span>
           </div>
           <div class="actionRight">
-            <template v-if="!trialShot || readyOrAdoptedCount">
-              <el-button type="primary" size="large" @click="goTrialStep">查看拍摄进度</el-button>
-            </template>
+            <el-button v-if="remainingShotIds.length" :loading="uploading" :title="importHint" @click="emit('importVideos')">导入视频</el-button>
+            <el-button v-if="hasShootingActivity || !trialShot" type="primary" size="large" @click="goTrialStep">查看拍摄进度</el-button>
             <template v-else-if="!selectedVideoModel">
-              <el-button size="large" @click="emit('openMediaSettings')">绑定模型 Key</el-button>
-              <el-button type="primary" size="large" :loading="uploading" :title="importHint" @click="emit('importVideos')">导入视频做成片</el-button>
+              <el-button @click="emit('openMediaSettings')">绑定模型</el-button>
+              <el-button type="primary" size="large" @click="emit('startPreview')"><icon-player-play :size="16" />本地预演</el-button>
             </template>
-            <template v-else-if="missingAssets.length && imageModel">
-              <button type="button" class="textAction" @click="goTrialStep">跳过定妆直接试拍</button>
-              <el-button type="primary" size="large" :loading="batchAssetRunning" @click="generateLooksThenProceed">
-                {{ batchAssetRunning ? '正在生成主角定妆照…' : '生成主角定妆并准备试拍' }}
-              </el-button>
-            </template>
-            <template v-else>
-              <el-button v-if="shots.length > 1" size="large" @click="startShootAll">
-                直接拍完整部 ({{ shots.length }} 段)
-              </el-button>
-              <el-button type="primary" size="large" @click="startShootTrial">
-                <icon-movie :size="17" />就这样拍 · 先试拍第 {{ trialShotNumber }} 段
-              </el-button>
-            </template>
+            <el-button v-else type="primary" size="large" @click="startShootTrial">
+              <icon-movie :size="17" />{{ trialLabel }}
+            </el-button>
           </div>
         </footer>
       </template>
@@ -596,18 +530,18 @@
       </article>
 
       <!-- 还没有任何已拍片段时：引导一键试拍 -->
-      <article v-else-if="!runningCount && !queuedCount && trialShot" class="emptyShootCard">
-        <h3>{{ selectedVideoModel ? '建议先试拍第 ' + trialShotNumber + ' 段' : '可以直接用自己的视频' }}</h3>
-        <p v-if="selectedVideoModel">{{ trialCaption }} · {{ trialReason }}</p>
+      <article v-else-if="!hasShootingActivity && trialShot" class="emptyShootCard">
+        <h3>{{ selectedVideoModel ? '先看一次效果' : '用已有视频做成片' }}</h3>
+        <p v-if="selectedVideoModel">{{ trialCaption }}<template v-if="shots.length > 1"> · {{ trialReason }}</template></p>
         <p v-else>{{ importHint }} 也可以先免费预演故事。</p>
         <div class="emptyShootBtns">
           <el-button :type="selectedVideoModel ? 'default' : 'primary'" size="large" :loading="uploading" :title="importHint" @click="emit('importVideos')">导入已有视频</el-button>
           <el-button v-if="!selectedVideoModel" size="large" @click="emit('startPreview')">免费预演</el-button>
           <el-button v-if="selectedVideoModel" type="primary" size="large" @click="startShootTrial">
-            <icon-movie :size="17" />先试拍第 {{ trialShotNumber }} 段
+            <icon-movie :size="17" />{{ trialLabel }}
           </el-button>
-          <el-button v-if="selectedVideoModel && shots.length > 1" size="large" @click="startShootAll">
-            直接拍完 {{ shots.length }} 段
+          <el-button v-if="selectedVideoModel && remainingShotIds.length > 1" size="large" @click="startShootRemaining">
+            拍摄全部 {{ remainingShotIds.length }} 段
           </el-button>
           <el-button v-if="!selectedVideoModel" size="large" @click="emit('openMediaSettings')">
             绑定模型 Key
@@ -616,11 +550,11 @@
       </article>
 
       <!-- 全片各段可视胶片条（可随时点击任意一段播放、采纳或单段补拍/复查） -->
-      <article class="filmstripCard">
+      <article v-if="hasShootingActivity || shots.length > 1" class="filmstripCard">
         <div class="sectionHead">
           <div>
-            <h3>全片 {{ shots.length }} 段拍摄进度</h3>
-            <p>点任意已出片卡片可放大预览；遇到断网可点「复查原任务」找回结果，不会另发生成请求。</p>
+            <h3>拍摄进度 · {{ readyOrAdoptedCount }}/{{ shots.length }}</h3>
+            <p v-if="pendingRecoverIds.length">复查只会查询原任务，不会重复提交。</p>
           </div>
           <div class="sectionBtns">
             <el-button
@@ -638,7 +572,7 @@
               type="primary"
               @click="manualStep = 'cinema'"
             >
-              {{ adoptedCount === shots.length ? '进入影院合成成片 →' : `预览已选 ${adoptedCount} 段 →` }}
+              {{ adoptedCount === shots.length ? '去合成 →' : `预览已选 ${adoptedCount} 段 →` }}
             </el-button>
           </div>
         </div>
@@ -702,20 +636,20 @@
       <!-- 大屏成片影院 -->
       <article class="cinemaCard">
         <div class="cinemaHeader">
-          <div>
-            <span class="eyebrow">{{ allAdopted ? '全部画面已选好' : '片段预览' }}</span>
-            <h2>{{ title }} · 已选 {{ adoptedCount }}/{{ shots.length }} 段</h2>
-          </div>
+          <h2>{{ allAdopted ? '成片预览' : `已选 ${adoptedCount}/${shots.length} 段` }}</h2>
           <div class="cinemaTools">
             <el-button size="small" @click="emit('openReview')">
-              <icon-eye-check :size="15" />AI 导演审片<span v-if="reviewAlertCount" class="inlineBadge">{{ reviewAlertCount }}</span>
+              <icon-eye-check :size="15" />审片<span v-if="reviewAlertCount" class="inlineBadge">{{ reviewAlertCount }}</span>
             </el-button>
             <el-button size="small" :disabled="autoAssembling || !adoptedCount" @click="emit('openExportDialog')">
-              微调片头 / 字幕 / 配乐
+              合成设置
             </el-button>
           </div>
         </div>
 
+        <div v-if="!activeExportInfo && singleClip && !autoAssembling" class="cinemaPlayerWrap">
+          <videoPlayer :key="singleClip.id" class="cinemaVideo" :active="active" :src="files.mediaUrl(singleClip.path)" label="已选原片" />
+        </div>
         <div v-if="assembleError" class="inlineAlert danger" role="alert">{{ assembleError }}</div>
         <div v-if="autoAssembling" class="assemblePrompt" role="status">
           <div class="assemblingState">
@@ -731,18 +665,18 @@
           </label>
           <div v-if="!activeExportInfo || needsUpdate" class="cutNotice" role="status">
             <div>
-              <strong>{{ !activeExportInfo ? (allAdopted ? '可以合成完整视频了' : '可以先看已选片段')
+              <strong>{{ !activeExportInfo ? (singleClip ? '已选原片' : allAdopted ? '已选好全部片段' : '预览已选片段')
                 : !activeExportInfo.editKey ? '下方是上次导出，尚未核对剪辑版本' : '剪辑已更新，下方仍是上次导出' }}</strong>
               <p v-if="adoptedCount">
-                {{ allAdopted ? '自动加片头和配乐。' : `仅使用已选的 ${adoptedCount} 段，另有 ${shots.length - adoptedCount} 段未加入。` }}{{ cutSummary }}合成后约 {{ quickTimeline.totalSeconds }} 秒，原视频保留。
+                <template v-if="!allAdopted">另有 {{ shots.length - adoptedCount }} 段未加入。</template>{{ cleanShort ? '不加片头和配乐。' : '自动加片头和配乐。' }}{{ cutSummary }}合成后约 {{ quickTimeline.totalSeconds }} 秒。
               </p>
               <p v-else>先选用一段视频，就能重新合成。</p>
             </div>
             <div class="cutActions">
               <el-button type="primary" :disabled="!adoptedCount" @click="runOneClickAssemble">
-                <icon-sparkles :size="17" />{{ activeExportInfo ? '更新' : '一键合成' }}{{ allAdopted ? '成片' : '预览' }}
+                {{ activeExportInfo ? '更新' : '合成' }}{{ allAdopted ? '视频' : '预览' }}
               </el-button>
-              <el-button :disabled="!adoptedCount" @click="emit('startPreview', 'cut')">
+              <el-button v-if="!singleClip || activeExportInfo" :disabled="!adoptedCount" @click="emit('startPreview', 'cut')">
                 <icon-player-play :size="16" />试看当前剪辑
               </el-button>
             </div>
@@ -786,157 +720,130 @@
         :projectCoverPath="projectCoverPath"
       />
 
-      <!-- 成片下方「一句话改片」自然语言修改框 -->
-      <article class="reviseCard">
-        <div class="sectionHead">
-          <div>
-            <h3>哪里不满意？直接告诉我</h3>
-            <p>例如“把第 2 段改成雨夜冷光”“结尾更感人一点”“小黄鸭红围巾掉了”。AI 改稿会使用你的编剧模型额度，确认重拍前保留原片。</p>
-          </div>
-          <label v-if="languageModels.length > 1 || (languageModels.length && !selectedWriter)" class="pillSelect" title="选择用于改片的文本模型">
-            <span>编剧模型</span>
-            <select v-model="selectedTextModelKey" :disabled="revising">
-              <option v-if="!selectedWriter" disabled :value="selectedTextModelKey">原模型不可用，请重选</option>
-              <option v-for="m in languageModels" :key="getNodeModelKey(m)" :value="getNodeModelKey(m)">
-                {{ m.providerLabel ? `${m.providerLabel} · ${m.label}` : m.label }}
-              </option>
-            </select>
-          </label>
-        </div>
-
-        <div class="reviseChips">
-          <button
-            v-for="chip in quickReviseChips"
-            :key="chip.label"
-            type="button"
-            class="chipBtn"
-            :disabled="revising"
-            @click="reviseInput = chip.prompt"
-          >
-            {{ chip.label }}
-          </button>
-        </div>
-
-        <div class="reviseInputRow">
-          <el-input
-            v-model="reviseInput"
-            type="textarea"
-            :rows="2"
-            maxlength="240"
-            placeholder="直接用大白话说想怎么改…"
-            :disabled="revising"
-          />
-          <el-button
-            v-if="languageModels.length"
-            type="primary"
-            size="large"
-            :loading="revising"
-            :disabled="!reviseInput.trim()"
-            @click="submitNaturalRevise"
-          >
-            {{ revising ? '分析改动中…' : '帮我局部修改' }}
-          </el-button>
-          <el-button v-else type="primary" size="large" @click="emit('openLanguageSettings')">
-            配置文本模型启用
-          </el-button>
-        </div>
-
-        <div v-if="reviseError" class="inlineAlert danger">{{ reviseError }}</div>
-
-        <!-- 局部修改确认卡 -->
-        <div v-if="revisePlan" class="reviseDiffBox">
-          <div class="diffHead">
-            <strong>{{ revisePlan.summary }}</strong>
-            <span class="safePill">仅涉及 {{ revisePlan.changes.length }} 段，其余片段保持不动</span>
-          </div>
-          <div v-for="chg in revisePlan.changes" :key="chg.shotId" class="diffRow">
-            <label class="diffCheck">
-              <input v-model="chg.selected" type="checkbox" />
-              <strong>第 {{ chg.shotNumber }} 段</strong>
-              <span>{{ chg.reason }}</span>
+      <details v-if="languageModels.length" class="referencePanel">
+        <summary>AI 局部改稿</summary>
+        <article class="reviseCard">
+          <div class="sectionHead">
+            <p>改稿使用编剧模型额度，确认重拍前保留原片。</p>
+            <label v-if="languageModels.length > 1 || !selectedWriter" class="pillSelect" title="选择用于改片的文本模型">
+              <span>编剧模型</span>
+              <select v-model="selectedTextModelKey" :disabled="revising">
+                <option v-if="!selectedWriter" disabled :value="selectedTextModelKey">原模型不可用，请重选</option>
+                <option v-for="m in languageModels" :key="getNodeModelKey(m)" :value="getNodeModelKey(m)">
+                  {{ m.providerLabel ? `${m.providerLabel} · ${m.label}` : m.label }}
+                </option>
+              </select>
             </label>
-            <div class="diffCompare">
-              <div class="side old"><span>原来：</span>{{ chg.beforeVisual }}</div>
-              <div class="side new"><span>改为：</span>{{ chg.afterVisual }}</div>
+          </div>
+
+          <div class="reviseChips">
+            <button
+              v-for="chip in quickReviseChips"
+              :key="chip.label"
+              type="button"
+              class="chipBtn"
+              :disabled="revising"
+              @click="reviseInput = chip.prompt"
+            >
+              {{ chip.label }}
+            </button>
+          </div>
+
+          <div class="reviseInputRow">
+            <el-input
+              v-model="reviseInput"
+              type="textarea"
+              :rows="2"
+              maxlength="240"
+              placeholder="例如，把第 2 段改成雨夜冷光"
+              :disabled="revising"
+            />
+            <el-button
+              type="primary"
+              size="large"
+              :loading="revising"
+              :disabled="!reviseInput.trim()"
+              @click="submitNaturalRevise"
+            >
+              {{ revising ? '分析改动中…' : '帮我局部修改' }}
+            </el-button>
+          </div>
+
+          <div v-if="reviseError" class="inlineAlert danger">{{ reviseError }}</div>
+
+          <!-- 局部修改确认卡 -->
+          <div v-if="revisePlan" class="reviseDiffBox">
+            <div class="diffHead">
+              <strong>{{ revisePlan.summary }}</strong>
+              <span class="safePill">仅涉及 {{ revisePlan.changes.length }} 段，其余片段保持不动</span>
+            </div>
+            <div v-for="chg in revisePlan.changes" :key="chg.shotId" class="diffRow">
+              <label class="diffCheck">
+                <input v-model="chg.selected" type="checkbox" />
+                <strong>第 {{ chg.shotNumber }} 段</strong>
+                <span>{{ chg.reason }}</span>
+              </label>
+              <div class="diffCompare">
+                <div class="side old"><span>原来：</span>{{ chg.beforeVisual }}</div>
+                <div class="side new"><span>改为：</span>{{ chg.afterVisual }}</div>
+              </div>
+            </div>
+            <div class="diffFooter">
+              <el-button @click="revisePlan = undefined">放弃修改</el-button>
+              <el-button type="primary" :disabled="!revisePlan.changes.some(c => c.selected)" @click="applyReviseAndOfferReshoot">
+                应用修改
+              </el-button>
             </div>
           </div>
-          <div class="diffFooter">
-            <el-button @click="revisePlan = undefined">放弃修改</el-button>
-            <el-button type="primary" :disabled="!revisePlan.changes.some(c => c.selected)" @click="applyReviseAndOfferReshoot">
-              应用修改
-            </el-button>
-          </div>
-        </div>
 
-        <!-- 刚应用局部修改后，一键只重拍被改动的片段 -->
-        <div v-if="lastTouchedShotIds.length && selectedVideoModel" class="reshootOffer">
-          <span>已更新 {{ lastTouchedShotIds.length }} 段内容。是否只重拍刚改动的这 {{ lastTouchedShotIds.length }} 段？（其余满意片段完全保留）</span>
-          <div class="offerBtns">
-            <el-button size="small" type="primary" @click="reshootTouched">
-              只重拍改动的 {{ lastTouchedShotIds.length }} 段
-            </el-button>
-            <button type="button" class="textAction" @click="lastTouchedShotIds = []">暂不重拍</button>
+          <!-- 刚应用局部修改后，一键只重拍被改动的片段 -->
+          <div v-if="lastTouchedShotIds.length && selectedVideoModel" class="reshootOffer">
+            <span>已更新 {{ lastTouchedShotIds.length }} 段内容。是否只重拍刚改动的这 {{ lastTouchedShotIds.length }} 段？（其余满意片段完全保留）</span>
+            <div class="offerBtns">
+              <el-button size="small" type="primary" @click="reshootTouched">
+                只重拍改动的 {{ lastTouchedShotIds.length }} 段
+              </el-button>
+              <button type="button" class="textAction" @click="lastTouchedShotIds = []">暂不重拍</button>
+            </div>
           </div>
-        </div>
-      </article>
+        </article>
+      </details>
     </section>
 
     <!-- 隐藏单资产传图选择器、极简原地修改弹窗 & 大图预览灯箱 -->
     <input ref="assetUploadInput" type="file" hidden accept="image/png,image/jpeg,image/webp" @change="onAssetFilePicked" />
     <el-dialog
       v-model="quickEditOpen"
-      :title="quickEditShot ? `修改第 ${quickEditShotNumber} 段 · 无需切换专业分镜` : '修改片段'"
+      :title="shots.length === 1 ? '修改故事' : `修改第 ${quickEditShotNumber} 段`"
       width="min(640px, 94vw)"
       alignCenter
       appendToBody
     >
       <div v-if="quickEditShot" class="quickEditBody">
         <div class="quickEditSection">
-          <span class="qeLabel">一句话告诉我怎么改</span>
+          <label class="qeField">
+            <span>画面</span>
+            <el-input v-model="quickEditVisual" type="textarea" :rows="4" placeholder="写下这段画面里发生的事" :disabled="quickEditAiBusy" />
+          </label>
           <div class="reviseChips">
-            <button
-              v-for="chip in quickShotEditChips"
-              :key="chip.label"
-              type="button"
-              class="chipBtn"
-              :disabled="quickEditAiBusy"
-              @click="applyQuickShotChip(chip)"
-            >
+            <button v-for="chip in quickShotEditChips" :key="chip.label" type="button" class="chipBtn"
+              :disabled="quickEditAiBusy || quickEditVisual.includes(chip.localSuffix)" @click="applyQuickShotChip(chip)">
               {{ chip.label }}
             </button>
           </div>
+          <label class="qeField">
+            <span>台词或旁白</span>
+            <el-input v-model="quickEditDialogue" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" placeholder="选填" :disabled="quickEditAiBusy" />
+          </label>
+        </div>
+        <div v-if="selectedWriter" class="quickEditSection">
+          <span class="qeLabel">AI 改写会使用 {{ selectedWriter.providerLabel || selectedWriter.providerId }} 的模型额度</span>
           <div class="qePromptRow">
-            <el-input
-              v-model="quickEditInstruction"
-              placeholder="例如：主角再可爱一点 / 改成下雨的场景 / 动作慢一点…"
-              :disabled="quickEditAiBusy"
-              @keydown.enter.prevent="runQuickEditInstruction"
-            />
-            <el-button
-              v-if="languageModels.length"
-              type="primary"
-              plain
-              :loading="quickEditAiBusy"
-              :disabled="!quickEditInstruction.trim()"
-              @click="runQuickEditInstruction"
-            >
-              AI 帮我改
-            </el-button>
+            <el-input v-model="quickEditInstruction" placeholder="例如，让主角的反应更出人意料" :disabled="quickEditAiBusy" />
+            <el-button :loading="quickEditAiBusy" :disabled="!quickEditInstruction.trim()" @click="runQuickEditInstruction">AI 改写</el-button>
           </div>
-          <p v-if="quickEditError" class="qeErr">{{ quickEditError }}</p>
+          <p v-if="quickEditError" class="qeErr" role="alert">{{ quickEditError }}</p>
         </div>
-
-        <div class="quickEditSection">
-          <label class="qeField">
-            <span>这一段画面内容</span>
-            <el-input v-model="quickEditVisual" type="textarea" :rows="3" placeholder="用大白话写这一段发生了什么…" />
-          </label>
-          <label class="qeField">
-            <span>台词或旁白（可选）</span>
-            <el-input v-model="quickEditDialogue" placeholder="没有台词可留空" />
-          </label>
-        </div>
-
         <div v-if="quickEditDiff" class="qeDiffPreview">
           <div class="side old"><span>原来：</span>{{ quickEditDiff.before }}</div>
           <div class="side new"><span>改为：</span>{{ quickEditDiff.after }}</div>
@@ -944,17 +851,22 @@
       </div>
       <template #footer>
         <div class="qeFooter">
-          <span class="qeHint">只修改这一段，其余满意的段落不会受影响</span>
+          <label v-if="quickEditShot && !quickEditShot.versions?.length && !quickEditShot.pendingTaskId" class="pillSelect">
+            <span>时长</span>
+            <select v-model="quickEditDuration" :disabled="quickEditAiBusy">
+              <option v-for="value in quickDurations" :key="value" :value="value">{{ value }} 秒</option>
+            </select>
+          </label>
           <div class="qeBtns">
             <el-button @click="quickEditOpen = false">取消</el-button>
-            <el-button type="primary" :disabled="!quickEditVisual.trim()" @click="saveQuickEdit(false)">
+            <el-button type="primary" :disabled="!quickEditVisual.trim() || quickEditAiBusy" @click="saveQuickEdit(false)">
               保存修改
             </el-button>
             <el-button
               v-if="selectedVideoModel && quickEditShot?.versions?.length"
               type="primary"
               plain
-              :disabled="!quickEditVisual.trim()"
+              :disabled="!quickEditVisual.trim() || quickEditAiBusy"
               @click="saveQuickEdit(true)"
             >
               保存并只重拍这段
@@ -973,10 +885,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
-  IconDownload, IconEyeCheck, IconMovie, IconPlayerPlay, IconSparkles,
+  IconAdjustmentsHorizontal, IconDownload, IconEyeCheck, IconMovie, IconPencil, IconPhoto, IconPlayerPlay, IconSparkles,
 } from "@tabler/icons-vue";
 import { getNodeModelKey, type NodeAiModel, type NodeMediaModel } from "@toonflow/nodes-scaffold/nodeAi";
 import saveFile from "@/lib/saveFile";
@@ -1012,6 +924,7 @@ import {
 import {
   ASSET_KIND_LABELS,
   STORY_STYLE_PRESETS,
+  matchShotDuration,
   recommendPackagingPreset,
   recommendTrialShot,
   resolutionForRatio,
@@ -1020,7 +933,7 @@ import {
 } from "../storyProduction";
 import type { AssetRuntimeInfo, ShotRuntimeInfo } from "../useStoryProduction";
 import { inferDefaultKickoffSpec, type KickoffSpec, type StoryExpandPlan } from "../storyWriter";
-import type { NaturalEditPlan } from "../storyDirector";
+import type { EditTarget, NaturalEditPlan } from "../storyDirector";
 import { assembleStoryVideo } from "../dramaExport";
 import { buildExportTimeline, type ExportAudioMode } from "../dramaEngine";
 import { defaultExportPackaging } from "../storyPackaging";
@@ -1033,7 +946,6 @@ const props = defineProps<{
   source: string;
   storySummary: string;
   targetSeconds?: number;
-  autoExpand: boolean;
   lastExport?: StoryLastExport;
   projectCoverPath?: string;
   onSaveProjectCover: (path: string) => Promise<void>;
@@ -1059,7 +971,7 @@ const props = defineProps<{
   onGenerateStoryPlan: (spec: KickoffSpec, modelKey: string) => Promise<StoryExpandPlan>;
   onGenerateAssetImage: (asset: StoryAsset) => Promise<string>;
   onGenerateAllMissingAssets: (onReady: (assetId: string, imagePath: string) => void) => Promise<void>;
-  onGenerateDirectorEdit: (instruction: string, modelKey: string) => Promise<NaturalEditPlan>;
+  onGenerateDirectorEdit: (instruction: string, modelKey: string, target?: EditTarget) => Promise<NaturalEditPlan>;
   onGenerateMissingVoiceLines: (shotId: string) => Promise<{ generated: number; applied: boolean }>;
   onRecommendCovers: (options: { title: string; summary: string; source: string; useVision: boolean }) => Promise<SmartCoverStudioBundle>;
 }>();
@@ -1071,11 +983,10 @@ const emit = defineEmits<{
   applyExpandPlan: [payload: { plan: StoryExpandPlan; spec: KickoffSpec; applyMode: "replace_all" | "preserve_adopted" | "target_only" }];
   applyEditPlan: [plan: NaturalEditPlan];
   updateShotContent: [payload: { shotId: string; visual?: string; dialogue?: string; durationSeconds?: number }];
-  replaceLocalShots: [payload: { shots: StoryShot[]; summary?: string; targetSeconds?: number; revisionLabel?: string }];
+  replaceLocalShots: [payload: { shots: StoryShot[]; targetSeconds?: number; revisionLabel: string }];
   restoreRevision: [revisionId: string];
   updateAssetImage: [payload: { assetId: string; image: string }];
   updateShotTrim: [payload: { shotId: string; trimStartSeconds?: number; trimEndSeconds?: number }];
-  clearAutoExpand: [];
   exportReady: [record: StoryLastExport];
   requestGenerate: [payload: { shotIds: string[]; forceIncludeAdopted: boolean; quality: ShotQuality }];
   resumeQueuedShots: [items: QueuedShotIntent[]];
@@ -1113,19 +1024,19 @@ const quickEditOpen = ref(false);
 const quickEditShotId = ref("");
 const quickEditVisual = ref("");
 const quickEditDialogue = ref("");
+const quickEditDuration = ref(5);
 const quickEditInstruction = ref("");
 const quickEditAiBusy = ref(false);
 const quickEditError = ref("");
 
 const quickShotEditChips = [
-  { label: "主角再可爱一点", prompt: "把这一段里的主角表情与神态改得更灵动可爱，突出眼神细节", localSuffix: "主角神情更加灵动可爱，眼神清澈富有情绪细节。" },
-  { label: "节奏再快一点", prompt: "让这一段的动作节奏更干脆利落，减少停顿", localSuffix: "动作干脆利落，镜头推进更有节奏感。" },
-  { label: "动作更自然", prompt: "去掉生硬或不自然的肢体接触动作，改为符合生物习性的自然动作与表情互动", localSuffix: "肢体动作自然流畅、贴合真实姿态，避免生硬抓握。" },
-  { label: "改成下雨场景", prompt: "把这一段的天气氛围改成细雨蒙蒙，地面和水面泛起雨滴涟漪", localSuffix: "细雨轻轻落下，空气湿润，水面与地面泛起柔和雨滴反光。" },
-  { label: "光线更温暖", prompt: "把这一段的光影调得更温暖治愈，带柔和暖金色逆光", localSuffix: "温暖柔和的暖金光线洒在主角身上，氛围更显治愈。" },
+  { label: "动作自然", localSuffix: "发力、移动和停下自然衔接，保留惯性。" },
+  { label: "节奏明快", localSuffix: "动作干脆利落，减少停顿。" },
+  { label: "暖色光线", localSuffix: "柔和的暖金色逆光勾出主体轮廓。" },
 ] as const;
 
 const quickEditShot = computed(() => props.shots.find(s => s.id === quickEditShotId.value));
+const quickDurations = computed(() => [...new Set([5, 10, quickEditShot.value?.durationSeconds ?? 5])].sort((a, b) => a - b));
 const quickEditShotNumber = computed(() => {
   if (!quickEditShot.value) return 1;
   return quickEditShot.value.shotNumber || props.shots.indexOf(quickEditShot.value) + 1;
@@ -1133,7 +1044,7 @@ const quickEditShotNumber = computed(() => {
 const quickEditDiff = computed(() => {
   const s = quickEditShot.value;
   if (!s) return undefined;
-  const before = formatSimpleShotCaption(s.visual, "");
+  const before = s.visual.trim();
   const after = quickEditVisual.value.trim();
   if (!after || before === after) return undefined;
   return { before, after };
@@ -1143,7 +1054,8 @@ function openQuickEdit(shotId: string) {
   const shot = props.shots.find(s => s.id === shotId);
   if (!shot) return;
   quickEditShotId.value = shot.id;
-  quickEditVisual.value = formatSimpleShotCaption(shot.visual, shot.visual);
+  quickEditVisual.value = shot.visual;
+  quickEditDuration.value = shot.durationSeconds;
   quickEditDialogue.value = shot.dialogue || "";
   quickEditInstruction.value = "";
   quickEditError.value = "";
@@ -1161,32 +1073,28 @@ function focusShot(shotId: string) {
 defineExpose({ openQuickEdit, focusShot });
 
 function applyQuickShotChip(chip: (typeof quickShotEditChips)[number]) {
-  quickEditInstruction.value = chip.prompt;
-  if (props.languageModels.length) {
-    void runQuickEditInstruction();
-  } else if (!quickEditVisual.value.includes(chip.localSuffix)) {
-    quickEditVisual.value = `${quickEditVisual.value.trim().replace(/[。！？]*$/, "。")}${chip.localSuffix}`;
-  }
+  if (quickEditVisual.value.includes(chip.localSuffix)) return;
+  const visual = quickEditVisual.value.trim();
+  quickEditVisual.value = visual + (visual && !/[。！？]$/.test(visual) ? "。" : "") + chip.localSuffix;
 }
 
 async function runQuickEditInstruction() {
   const shot = quickEditShot.value;
   const text = quickEditInstruction.value.trim();
-  if (!shot || !text || quickEditAiBusy.value) return;
-  if (!props.languageModels.length) {
-    quickEditVisual.value = `${quickEditVisual.value.trim().replace(/[。！？]*$/, "。")}${text}`;
-    return;
-  }
+  if (!shot || !text || quickEditAiBusy.value || !selectedWriter.value) return;
   quickEditAiBusy.value = true;
   quickEditError.value = "";
   try {
-    const targetedInstruction = `仅针对第 ${quickEditShotNumber.value} 段修改，其余段落不要改动：${text}`;
-    const plan = await props.onGenerateDirectorEdit(targetedInstruction, selectedTextModelKey.value);
-    const matched = plan.changes.find(c => c.shotId === shot.id) ?? plan.changes[0];
+    const plan = await props.onGenerateDirectorEdit(text, selectedTextModelKey.value, {
+      id: shot.id, visual: quickEditVisual.value.trim(), dialogue: quickEditDialogue.value.trim(), durationSeconds: quickEditDuration.value,
+    });
+    if (!quickEditOpen.value || quickEditShotId.value !== shot.id) return;
+    const matched = plan.changes.find(c => c.shotId === shot.id);
     if (!matched) throw new Error("未生成针对本段的改写结果，可以直接编辑下方文案");
     quickEditVisual.value = matched.afterVisual;
     quickEditDialogue.value = matched.afterDialogue;
   } catch (error) {
+    if (!quickEditOpen.value || quickEditShotId.value !== shot.id) return;
     quickEditError.value = error instanceof Error ? error.message : "AI 改写失败，你可以直接编辑下方画面描述";
   } finally {
     quickEditAiBusy.value = false;
@@ -1195,12 +1103,16 @@ async function runQuickEditInstruction() {
 
 function saveQuickEdit(reshootAfter: boolean) {
   const shot = quickEditShot.value;
-  if (!shot || !quickEditVisual.value.trim()) return;
-  emit("updateShotContent", {
-    shotId: shot.id,
-    visual: quickEditVisual.value.trim(),
-    dialogue: quickEditDialogue.value.trim(),
-  });
+  if (!shot || !quickEditVisual.value.trim() || quickEditAiBusy.value) return;
+  const durationChanged = !shot.versions?.length && quickEditDuration.value !== shot.durationSeconds;
+  if (durationChanged || quickEditVisual.value.trim() !== shot.visual || quickEditDialogue.value.trim() !== shot.dialogue) {
+    emit("updateShotContent", {
+      shotId: shot.id,
+      visual: quickEditVisual.value.trim(),
+      dialogue: quickEditDialogue.value.trim(),
+      durationSeconds: durationChanged ? quickEditDuration.value : undefined,
+    });
+  }
   quickEditOpen.value = false;
   if (reshootAfter && props.selectedVideoModel) {
     manualStep.value = "produce";
@@ -1236,6 +1148,9 @@ const quickReviseChips = [
 
 const totalSeconds = computed(() => seconds(props.shots.reduce((sum, s) => sum + s.durationSeconds, 0)));
 const adoptedCount = computed(() => props.shots.filter(s => !!adoptedVideoVersion(s)).length);
+const singleShot = computed(() => adoptedCount.value === 1 ? props.shots.find(shot => adoptedVideoVersion(shot)) : undefined);
+const singleClip = computed(() => singleShot.value && adoptedVideoVersion(singleShot.value));
+const cleanShort = computed(() => !!singleShot.value && (singleClip.value?.durationSeconds ?? singleShot.value.durationSeconds) <= 10);
 const allAdopted = computed(() => props.shots.length > 0 && adoptedCount.value === props.shots.length);
 const pendingChoices = computed(() => props.shots.filter(s => s.versions?.length && !adoptedVideoVersion(s) && !s.pendingTaskId && !props.isShotBusy(s.id)));
 const pendingRecoverIds = computed(() => props.shots.filter(s => !!s.pendingTaskId && !props.isShotBusy(s.id)).map(s => s.id));
@@ -1247,12 +1162,19 @@ const hasQuotaExhaustedError = computed(() =>
 const recommendedDurationInfo = computed(() => recommendStoryDuration(props.source));
 const canTrimToCompactDuration = computed(() => {
   if (readyOrAdoptedCount.value > 0 || props.runningCount > 0 || props.queuedCount > 0) return false;
-  if (hasShotMarkers(props.source) || totalSeconds.value < 40) return false;
+  if (totalSeconds.value < 40 || hasShotMarkers(props.source)) return false;
+  if (props.shots.some(shot => shot.userEdited || shot.pendingTaskId || shot.promptOverride || shot.startFrame || shot.endFrame ||
+    shot.image || shot.audioPath || shot.voiceTakes?.length || shot.assetIds?.length)) return false;
   const parsed = parseStoryInput(props.source);
   return isPlainStoryIdea(props.source, parsed) && recommendedDurationInfo.value.seconds <= 25 && recommendedDurationInfo.value.seconds < totalSeconds.value - 10;
 });
 const missingAssets = computed(() => props.assets.filter(a => !a.image));
-const allAssetsReady = computed(() => props.assets.length > 0 && missingAssets.value.length === 0);
+const fullStory = ref(false);
+const outline = ref<HTMLOListElement>();
+const visibleShots = computed(() => fullStory.value ? props.shots : props.shots.slice(0, 3));
+const adjustingStory = ref(false);
+const hasShootingActivity = computed(() => !!(readyOrAdoptedCount.value || props.runningCount || props.queuedCount ||
+  props.recoverableQueueItems.length || props.shots.some(shot => shot.pendingTaskId || props.runtime[shot.id]?.status === "failed")));
 
 const restoredExport = ref<StoryLastExport>();
 const activeExportInfo = computed(() => props.lastExport ?? restoredExport.value);
@@ -1263,6 +1185,7 @@ const quickPackaging = computed(() => {
   return {
     ...defaultExportPackaging(props.title),
     ...preset,
+    ...(cleanShort.value ? { titleStyle: "none" as const, bgmMood: "none" as const } : {}),
     smartCuts: true,
     transitionDurationSeconds: preset.bgmMood === "light_comedy" ? 0 : preset.bgmMood === "warm_healing" ? 0.3 : 0.2,
   };
@@ -1327,8 +1250,15 @@ const displaySummary = computed(() => {
 const trialRec = computed(() => recommendTrialShot(props.shots, props.assets));
 const trialShot = computed(() => props.shots[trialRec.value.index]);
 const trialCaption = computed(() => formatSimpleShotCaption(trialShot.value?.visual || ""));
-const importHint = computed(() => `可选 1 至 ${remainingShotIds.value.length} 个视频，按文件列表顺序填入空白段落。`);
+const importHint = computed(() => remainingShotIds.value.length <= 1
+  ? "选择一个视频填入当前段落。" : `最多选择 ${remainingShotIds.value.length} 个视频，按顺序填入空白段落。`);
 const trialShotNumber = computed(() => trialShot.value?.shotNumber || (trialRec.value.index >= 0 ? trialRec.value.index + 1 : 1));
+const trialLabel = computed(() => {
+  const shot = trialShot.value;
+  if (!shot) return "试拍";
+  const duration = matchShotDuration(shot.durationSeconds, props.selectedVideoModel).submitDuration;
+  return (props.shots.length > 1 ? `试拍第 ${trialShotNumber.value} 段` : "试拍") + ` · ${duration} 秒`;
+});
 const trialReason = computed(() => trialRec.value.reason);
 const recoverableQueueSummary = computed(() => {
   if (!props.recoverableQueueItems.length) return "";
@@ -1616,12 +1546,12 @@ async function runAutoExpand() {
       production: props.production,
       mode: "expand",
     });
-    const keepTiming = hasOriginalShotTiming(props.source, props.shots);
+    const keepTiming = hasOriginalShotTiming(props.source, props.shots) || props.shots.some(shot => shot.userEdited);
     const total = keepTiming ? totalSeconds.value : props.targetSeconds || base.targetTotalSeconds;
     const spec: KickoffSpec = {
       ...base,
       targetTotalSeconds: total,
-      singleShotSeconds: keepTiming ? seconds(total / props.shots.length) : 5,
+      singleShotSeconds: keepTiming || (total === totalSeconds.value && props.shots.length) ? seconds(total / props.shots.length) : 5,
     };
     const plan = await props.onGenerateStoryPlan(spec, selectedTextModelKey.value);
     emit("applyExpandPlan", {
@@ -1629,59 +1559,40 @@ async function runAutoExpand() {
       spec,
       applyMode: readyOrAdoptedCount.value > 0 ? "preserve_adopted" : "replace_all",
     });
-    emit("clearAutoExpand");
     ElMessage.success(`已为你策划 ${plan.shots.length} 段画面与 ${plan.assets.length} 项主角设定`);
   } catch (error) {
     planError.value = error instanceof Error ? error.message : "自动构思方案失败，请稍后重试";
-    emit("clearAutoExpand");
   } finally {
     planningStory.value = false;
   }
 }
 
-async function handleQuickSwitchEnding() {
-  const tones: StoryVariationTone[] = ["twist", "funnier", "warm"];
-  const tone = tones[localEndingCycle.value % tones.length]!;
-  localEndingCycle.value++;
+async function handleQuickSwitchEnding(requested?: StoryVariationTone) {
+  const previous = props.shots.at(-1)?.visual;
+  const tone = requested || (localEndingCycle.value % 2 ? "warm" : "twist");
   if (props.languageModels.length) {
     await runQuickEnding(tone === "warm" ? "warmer" : tone);
-    return;
+  } else {
+    const result = transformLocalStoryVariation({ source: props.source, shots: props.shots, tone });
+    if ("message" in result) return ElMessage.info(result.message);
+    emit("replaceLocalShots", { shots: result.shots, revisionLabel: "换个结尾前" });
   }
-  const transformed = transformLocalStoryVariation({
-    source: props.source,
-    shots: props.shots,
-    tone,
-    endingOnly: true,
-  });
-  emit("replaceLocalShots", { shots: transformed.shots, summary: transformed.summary, revisionLabel: "换个结尾前" });
-  ElMessage.success(transformed.summary);
-}
-
-async function handleQuickMakeFunnier() {
-  if (props.languageModels.length) {
-    await runQuickEnding("funnier");
-    return;
-  }
-  const transformed = transformLocalStoryVariation({
-    source: props.source,
-    shots: props.shots,
-    tone: "funnier",
-    endingOnly: false,
-  });
-  emit("replaceLocalShots", { shots: transformed.shots, summary: transformed.summary, revisionLabel: "「再有趣一点」前" });
-  ElMessage.success(transformed.summary);
+  await nextTick();
+  if (previous === props.shots.at(-1)?.visual) return;
+  if (!requested) localEndingCycle.value++;
+  fullStory.value = true;
+  await nextTick();
+  outline.value?.lastElementChild?.scrollIntoView({ block: "nearest" });
 }
 
 function applyCompactDuration() {
+  if (!canTrimToCompactDuration.value) return;
   const target = recommendedDurationInfo.value.seconds;
-  const compactShots = buildLocalDurationDraft(props.source, target, "warm");
   emit("replaceLocalShots", {
-    shots: compactShots,
-    summary: `已为你精简为 ${target} 秒紧凑起承转合方案（共 ${compactShots.length} 段），节奏更抓人。`,
+    shots: buildLocalDurationDraft(props.source, target),
     targetSeconds: target,
     revisionLabel: "精简时长前",
   });
-  ElMessage.success(`已调整为 ${target} 秒紧凑版（${compactShots.length} 段）`);
 }
 
 async function runQuickEnding(tone: KickoffSpec["endingTone"]) {
@@ -1698,29 +1609,12 @@ async function runQuickEnding(tone: KickoffSpec["endingTone"]) {
     spec.endingTone = tone;
     const plan = await props.onGenerateStoryPlan(spec, selectedTextModelKey.value);
     emit("applyExpandPlan", { plan, spec, applyMode: "target_only" });
-    ElMessage.success("已为你换了一版新结尾，前面画面保持不变");
   } catch (error) {
     planError.value = error instanceof Error ? error.message : "换结尾失败";
   } finally {
     planningStory.value = false;
   }
 }
-
-let autoExpandTriggered = false;
-watch(
-  () => [props.autoExpand, props.languageModels.length, props.shots.length] as const,
-  ([shouldExpand, langCount]) => {
-    if (shouldExpand && langCount > 0 && !autoExpandTriggered && !planningStory.value) {
-      if (props.uploading || readyOrAdoptedCount.value || props.shots.some(shot => shot.pendingTaskId)) {
-        emit("clearAutoExpand");
-        return;
-      }
-      autoExpandTriggered = true;
-      void runAutoExpand();
-    }
-  },
-  { immediate: true },
-);
 
 async function hydrateLastExport() {
   if (props.lastExport) return;
@@ -1777,13 +1671,6 @@ async function handleGenerateAllLooks() {
   }
 }
 
-async function generateLooksThenProceed() {
-  await handleGenerateAllLooks();
-  if (!missingAssets.value.length) {
-    ElMessage.success("主角与场景定妆已就绪，现在可以试拍第一段了！");
-  }
-}
-
 function triggerAssetUpload(assetId: string) {
   uploadAssetId.value = assetId;
   assetUploadInput.value?.click();
@@ -1814,17 +1701,10 @@ function goTrialStep() {
 
 function startShootTrial() {
   const target = trialShot.value;
-  if (!target) return;
+  if (!target || !remainingShotIds.value.includes(target.id)) return;
   manualStep.value = "produce";
   spotlightShotId.value = target.id;
   emit("requestGenerate", { shotIds: [target.id], forceIncludeAdopted: false, quality: effectiveQuality.value });
-}
-
-function startShootAll() {
-  const ids = props.shots.filter(s => !s.pendingTaskId && !props.isShotBusy(s.id)).map(s => s.id);
-  if (!ids.length) return;
-  manualStep.value = "produce";
-  emit("requestGenerate", { shotIds: ids, forceIncludeAdopted: false, quality: effectiveQuality.value });
 }
 
 function startShootRemaining() {
@@ -1990,7 +1870,9 @@ function reshootTouched() {
 
 <style scoped lang="scss">
 .simpleStudio {
-  max-width: 1020px;
+  --accent: light-dark(#0c6a5f, #8de0c8);
+  --onAccent: light-dark(#fff, #0b312f);
+  max-width: 980px;
   width: 100%;
   margin: 0 auto;
   padding: 20px 20px 44px;
@@ -2004,44 +1886,39 @@ function reshootTouched() {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  flex-wrap: wrap;
-  .stepLine {
-    width: 32px;
-    height: 1px;
-    background: var(--el-border-color);
-  }
+  margin: 8px 0;
+  .stepLine { width: clamp(14px, 5vw, 64px); height: 1px; background: var(--el-border-color); }
   .stepPill {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 14px;
-    border-radius: 999px;
-    border: 1px solid var(--el-border-color-light);
-    background: var(--el-bg-color-overlay);
+    padding: 8px;
+    border: 0;
+    background: transparent;
     color: var(--el-text-color-regular);
     font: inherit;
-    font-size: 13px;
+    font-size: 14px;
     cursor: pointer;
     .stepNum {
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
       display: grid;
       place-items: center;
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 600;
       background: var(--el-fill-color);
     }
-    small { font-size: 11px; color: var(--el-text-color-secondary); }
-    &.active {
-      border-color: #14695e;
-      background: color-mix(in srgb, #14695e 12%, var(--el-bg-color-overlay));
-      color: var(--el-text-color-primary);
-      font-weight: 600;
-      .stepNum { background: #14695e; color: #fff; }
+    small { font-size: 12px; color: var(--el-text-color-secondary); }
+    &[aria-current], &:hover:enabled {
+      color: var(--accent);
+      .stepNum { background: var(--accent); color: var(--onAccent); }
     }
-    &.done:not(.active) .stepNum { background: #15803d; color: #fff; }
-    &:disabled { opacity: 0.45; cursor: default; }
+    &:disabled { opacity: .5; cursor: default; }
+  }
+  @media (max-width: 480px) {
+    gap: 0;
+    .stepPill { padding-inline: 4px; gap: 4px; }
   }
 }
 
@@ -2172,28 +2049,118 @@ function reshootTouched() {
   gap: 14px;
 }
 
-.eyebrow {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 600;
-  color: #14695e;
-  letter-spacing: 0.5px;
+.heroCard {
+  padding: clamp(18px, 2.6vw, 32px);
+  gap: 0;
+  .heroTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 600;
+      span { margin-left: 14px; font-size: 13px; font-weight: 400; color: var(--el-text-color-secondary); }
+    }
+    .quickTags {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      .pillSelect {
+        padding: 5px 2px;
+        border: none;
+        background: transparent;
+        select { font-size: 13px; font-weight: 400; color: var(--el-text-color-regular); }
+        &:focus-within { outline: 2px solid var(--accent); }
+      }
+    }
+  }
+  .outlineList {
+    list-style: none;
+    margin: 14px 0 10px;
+    padding: 0;
+    li {
+      border-top: 1px solid var(--el-border-color-lighter);
+      &:last-child { border-bottom: 1px solid var(--el-border-color-lighter); }
+      button {
+        width: 100%;
+        display: flex;
+        align-items: baseline;
+        text-align: left;
+        padding: 16px 0;
+        gap: 16px;
+        font: inherit;
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        color: var(--el-text-color-secondary);
+        &:hover, &:focus-visible { color: var(--accent); .outlineText { color: var(--accent); } }
+        .idxBadge { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+        .outlineText {
+          flex: 1;
+          color: var(--el-text-color-primary);
+          line-height: 1.85;
+          font-size: 16px;
+          overflow-wrap: anywhere;
+          white-space: pre-wrap;
+          small { display: block; margin-top: 4px; font-size: 14px; color: var(--el-text-color-regular); }
+          .editedBadge { display: inline-block; font-size: 12px; color: var(--accent); }
+        }
+        .secBadge { font-size: 13px; }
+        svg { flex-shrink: 0; align-self: center; }
+      }
+      &:only-child button { padding: 34px 0; .outlineText { font-size: 19px; } }
+    }
+  }
+  .heroQuickActions {
+    display: flex;
+    align-items: center;
+    gap: 8px 20px;
+    flex-wrap: wrap;
+    .textAction {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 32px;
+      padding-inline: 0;
+      color: var(--el-text-color-regular);
+      &:hover, &[aria-expanded="true"] { color: var(--accent); text-decoration: none; }
+    }
+  }
+  .adjustments {
+    margin-top: 12px;
+    padding: 14px;
+    border-radius: 10px;
+    background: var(--el-fill-color-light);
+    .writerChoice { margin-bottom: 10px; }
+  }
+  .revisionRestoreBar { margin-top: 12px; }
 }
 
-.heroTop {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  h2 { margin: 2px 0 0; font-size: 20px; }
+.referencePanel {
+  summary { cursor: pointer; padding: 8px 4px; font-size: 14px; color: var(--el-text-color-regular); }
+  .lookbookCard {
+    margin-top: 8px;
+    p { margin: 0; line-height: 1.6; color: var(--el-text-color-regular); font-size: 13px; }
+  }
 }
-
-.quickTags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.sectionBtns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.simpleStudio :deep(.el-button + .el-button) { margin-left: 0; }
+.simpleStudio :deep(.el-button--primary:not(.is-plain):not(.is-link):not(.is-text)) {
+  --el-button-bg-color: var(--accent);
+  --el-button-border-color: var(--accent);
+  --el-button-text-color: var(--onAccent);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--accent), white 12%);
+  --el-button-hover-border-color: var(--el-button-hover-bg-color);
+  --el-button-hover-text-color: var(--onAccent);
+  --el-button-active-bg-color: var(--accent);
+  --el-button-active-border-color: var(--accent);
+  --el-button-active-text-color: var(--onAccent);
+  border-radius: 9px;
+  gap: 6px;
 }
 
 .pillSelect {
@@ -2220,28 +2187,6 @@ function reshootTouched() {
   }
 }
 
-.metaChip {
-  font-size: 12px;
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-regular);
-}
-
-.storyLead {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--el-text-color-regular);
-}
-
-.heroQuickActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .sectionHead {
   display: flex;
   align-items: flex-start;
@@ -2256,7 +2201,6 @@ function reshootTouched() {
     line-height: 1.55;
     &.readyHint { color: #15803d; font-weight: 500; }
   }
-  .sectionBtns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 }
 
 .lookGrid {
@@ -2328,56 +2272,6 @@ function reshootTouched() {
       overflow: hidden;
     }
     .lookBtns { display: flex; gap: 6px; margin-top: 2px; }
-  }
-}
-
-.outlineDisclosure {
-  border-radius: 14px;
-  border: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color-overlay);
-  padding: 12px 16px;
-  summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-    small { font-weight: 400; font-size: 12px; color: var(--el-text-color-secondary); }
-  }
-  .outlineList {
-    list-style: none;
-    margin: 12px 0 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    li {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      gap: 10px;
-      align-items: flex-start;
-      padding: 8px 10px;
-      border-radius: 9px;
-      background: var(--el-fill-color-lighter);
-      .idxBadge {
-        font-size: 12px;
-        font-weight: 700;
-        color: #14695e;
-        padding-top: 2px;
-      }
-      .outlineText {
-        p { margin: 0; font-size: 13px; line-height: 1.55; }
-        small { display: block; margin-top: 3px; font-size: 12px; color: var(--el-text-color-secondary); }
-      }
-      .outlineMeta {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .secBadge { font-size: 12px; color: var(--el-text-color-secondary); }
-    }
   }
 }
 
@@ -2489,8 +2383,18 @@ function reshootTouched() {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  .qeHint { font-size: 12px; color: var(--el-text-color-secondary); }
-  .qeBtns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .qeBtns {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-left: auto;
+    :deep(.el-button--primary:not(.is-plain)) {
+      --el-button-bg-color: #14695e;
+      --el-button-border-color: #14695e;
+      --el-button-hover-bg-color: #197f71;
+      --el-button-hover-border-color: #197f71;
+    }
+  }
 }
 
 .stageActionBar {
@@ -2501,8 +2405,8 @@ function reshootTouched() {
   flex-wrap: wrap;
   padding: 14px 18px;
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, #14695e 28%, var(--el-border-color-light));
-  background: color-mix(in srgb, #14695e 6%, var(--el-bg-color-overlay));
+  background: var(--el-fill-color-light);
+  :deep(.el-button) { min-height: 40px; border-radius: 9px; }
   .actionLeft {
     flex: 1 1 270px;
     min-width: 0;
@@ -2934,4 +2838,9 @@ function reshootTouched() {
   vertical-align: middle;
 }
 
+@media (max-height: 760px) {
+  .simpleStudio { padding-top: 10px; gap: 10px; }
+  .heroCard .outlineList li button { padding-block: 10px; }
+  .stepNav { margin: 0; }
+}
 </style>

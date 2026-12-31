@@ -1,4 +1,5 @@
 import axios from "axios";
+import { inferStoryStyleId, STORY_STYLE_PRESETS, stylePromptForId } from "./storyStyles";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { parseStoryboardDocument, type ExportClipInput, type ParsedShot, type StoryboardTable } from "./dramaEngine";
 
@@ -154,6 +155,8 @@ export type StoryDraftRevisionShot = {
   shotSize: string;
   cameraMove: string;
   sound: string;
+  promptOverride?: string;
+  continuityNote?: string;
   userEdited?: boolean;
 };
 
@@ -180,7 +183,6 @@ export type StoryViewMode = "simple" | "storyboard";
 
 export type StoryStartOptions = {
   parent?: string;
-  autoExpand?: boolean;
   styleId?: string;
   ratio?: StoryProductionConfig["ratio"];
   targetSeconds?: number;
@@ -207,7 +209,6 @@ export type StoryInfo = {
   viewMode?: StoryViewMode;
   summary?: string;
   targetSeconds?: number;
-  autoExpand?: boolean;
   lastExport?: StoryLastExport;
   projectCoverPath?: string;
   queuedShotIds?: string[];
@@ -330,6 +331,8 @@ export function normalizeStoryRevisions(raw: unknown): StoryDraftRevision[] {
         shotSize: typeof s.shotSize === "string" ? s.shotSize : "",
         cameraMove: typeof s.cameraMove === "string" ? s.cameraMove : "",
         sound: typeof s.sound === "string" ? s.sound : "",
+        promptOverride: typeof s.promptOverride === "string" ? s.promptOverride : undefined,
+        continuityNote: typeof s.continuityNote === "string" ? s.continuityNote : undefined,
         userEdited: s.userEdited === true ? true : undefined,
       }));
     if (!shots.length) continue;
@@ -856,28 +859,9 @@ export async function isBlankProject(directory: string, entries: { name: string;
 }
 
 function inferInitialStyle(source: string, requestedStyleId?: string): { styleId: string; stylePrompt: string } {
-  const presets: Record<string, string> = {
-    cinematic_warm: "电影级真人写实摄影，自然暖调光影，真实光学景深与细腻肌理",
-    cinematic_cool: "高质感电影级冷蓝调写实画面，克制光影对比，柔和暗部层次与电影景深",
-    anime_2d: "高品质 2D 国漫电影级厚涂质感，通透光影，鲜明角色轮廓与细腻色彩层次",
-    pixar_3d: "精致 3D 动画电影质感，柔和体积光与微距材质细节，温暖灵动的角色表现",
-    retro_film: "90 年代复古 35mm 胶片质感，细腻颗粒、温润高光与怀旧电影色调",
-  };
-  let styleId = requestedStyleId && requestedStyleId !== "auto" && presets[requestedStyleId] ? requestedStyleId : "";
-  if (!styleId) {
-    if (/(小黄鸭|小鸭|鸭子|小猫|小狗|小狐狸|兔子|熊猫|小熊|皮克斯|3D|绒毛|毛绒|童话|绘本|玩具|机器人|动画电影|萌宠|卡通)/i.test(source)) {
-      styleId = "pixar_3d";
-    } else if (/(国漫|动漫|二次元|仙侠|修仙|武侠|剑客|机甲|魔法|厚涂)/i.test(source)) {
-      styleId = "anime_2d";
-    } else if (/(雨夜|悬疑|侦探|怀表|犯罪|霓虹|赛博|黑客|末日|太空|科幻|清冷|冷蓝)/i.test(source)) {
-      styleId = "cinematic_cool";
-    } else if (/(90年代|80年代|复古|胶片|怀旧|老街|旧时光|童年记忆|纪录片)/i.test(source)) {
-      styleId = "retro_film";
-    } else {
-      styleId = "cinematic_warm";
-    }
-  }
-  return { styleId, stylePrompt: presets[styleId] ?? presets.cinematic_warm! };
+  const chosen = STORY_STYLE_PRESETS.find(item => item.id === requestedStyleId && item.prompt);
+  const styleId = chosen?.id ?? inferStoryStyleId(source);
+  return { styleId, stylePrompt: stylePromptForId(styleId) };
 }
 
 /** 只识别创作请求开头的时长。故事里的“等了 30 秒”属于情节。 */
@@ -897,21 +881,43 @@ export function parseStoryIdea(source: string) {
   return { text: text || raw, targetSeconds: seconds >= 5 && seconds <= 60 ? seconds : undefined };
 }
 
+// 只提取独立的开头指令。比如「镜头固定在门框上」仍是原文的一部分。
+function readSceneDirection(source: string) {
+  const idea = parseStoryIdea(source);
+  let text = idea.text;
+  let cameraMove = "";
+  let angle = "";
+  let size = "";
+  while (text) {
+    const match = /^(?:全程)?(?:(镜头固定|固定镜头|机位固定|固定机位|静止机位)|(低机位|高机位|平视机位)|(特写|近景|中近景|中景|全景|远景))\s*[，,、。:：；;\n]+\s*(?=\S)/.exec(text);
+    if (!match) break;
+    if (match[1]) cameraMove = "固定机位";
+    if (match[2]) angle = match[2];
+    if (match[3]) size = match[3];
+    text = text.slice(match[0].length);
+  }
+  return { text, targetSeconds: idea.targetSeconds, cameraMove, shotSize: [angle, size].filter(Boolean).join("，") };
+}
+
 /** 从自然语言创意中提炼干净的作品名，去除「请帮我做一个30秒短片」等口语指令前缀。 */
 export function extractCleanStoryTitle(source: string, fallbackVisual = ""): string {
   const named = hasShotMarkers(source) && /^片名[：:][ \t]*(.+)$/m.exec(source)?.[1]?.trim();
   if (named) {
-    const cleanNamed = Array.from(named.replace(/[\\/:*?"<>|\u0000-\u001f#.]/g, "").trim()).slice(0, 14).join("");
+    const cleanNamed = Array.from(named.replace(/[\\/:*?"<>|\u0000-\u001f#.]/g, "").trim()).slice(0, 18).join("");
     if (cleanNamed && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleanNamed)) return cleanNamed;
   }
 
-  const topic = hasShotMarkers(source) ? fallbackVisual : parseStoryIdea(source).text;
+  const topic = hasShotMarkers(source) ? fallbackVisual : readSceneDirection(source).text;
   const candidate = (topic || source).trim()
     .replace(/^\d+(?:\.\d+)?\s*[-~～–—至]\s*\d+(?:\.\d+)?\s*秒[：:]\s*/, "")
     .replace(/^(?:一只|一个|一位|一群|一条|一朵|关于)/, "");
 
   const firstClause = candidate.split(/[。！？\n；;]/)[0]?.split(/[，,]/)[0] || candidate;
-  const cleaned = Array.from(firstClause.replace(/[\\/:*?"<>|\u0000-\u001f#.]/g, "").trim()).slice(0, 14).join("");
+  const clause = firstClause.replace(/[\\/:*?"<>|\u0000-\u001f#.]/g, "").trim();
+  // 封面可排两行。较长的叙述优先用完整的主语作标题，避免截到半个动作。
+  const subject = /^([\p{Script=Han}]{2,9}?)(?:正在|站在|坐在|走在|沿着|顺着|望着|看着|穿过|躲在|突然|在|从|向)/u.exec(clause)?.[1];
+  const chars = Array.from(clause);
+  const cleaned = chars.length <= 18 ? clause : subject || chars.slice(0, 17).join("").trimEnd() + "…";
   if (!cleaned || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(cleaned)) return "我的短片";
   return cleaned;
 }
@@ -968,488 +974,273 @@ function draftDurations(actions: string[], total: number) {
 
 export type StoryVariationTone = "warm" | "funnier" | "twist";
 
-/** 根据故事内容智能推荐合适总时长，避免一句话被强行拉长到 60 秒造成重复动作，同时保住完整起承转合。 */
+// 短动作一次拍完。只在长句里按独立动作切段，避免把「一只小鸭，游过河面」拆成两镜。
+function localBeats(text: string) {
+  const beats = storyBeats(text, 1);
+  if (beats.length !== 1) return beats;
+  const change = /^\s*(?:突然|忽然|随后|接着|紧接着|转眼|这时|最后|却|但|可是|没想到|直到|原来|结果|终于|然后)/;
+  const clauses = storyBeats(text, 2);
+  if (text.length <= 30 && !clauses.slice(1).some(clause => change.test(clause))) return beats;
+  const actions: string[] = [];
+  for (const clause of clauses) {
+    const previous = actions.at(-1);
+    if (previous && !change.test(clause) && (previous.length < 8 || clause.length < 6)) actions[actions.length - 1] += clause;
+    else actions.push(clause);
+  }
+  return actions;
+}
+
 export function recommendStoryDuration(source: string): { seconds: number; reason: string } {
   const parsed = parseStoryInput(source);
   if (hasOriginalShotTiming(source, parsed.shots)) {
     const total = seconds(parsed.shots.reduce((sum, s) => sum + s.durationSeconds, 0));
     return { seconds: Math.max(5, Math.min(60, Math.round(total || 15))), reason: "按原稿分镜时长保留" };
   }
-  const idea = parseStoryIdea(source);
-  if (idea.targetSeconds) {
-    return { seconds: idea.targetSeconds, reason: "按你在描述中写明的时长" };
+  const { text, targetSeconds } = readSceneDirection(source);
+  if (targetSeconds) {
+    return { seconds: targetSeconds, reason: "按你在描述中写明的时长" };
   }
-  const beats = storyBeats(idea.text, 1);
+  const beats = localBeats(text);
   if (beats.length <= 1) {
-    return { seconds: 20, reason: "一句话创意推荐 20 秒（4 段起承转合，紧凑有变化）" };
+    return text.length <= 30
+      ? { seconds: 5, reason: "一个动作，先拍一段" }
+      : { seconds: 10, reason: "保留完整动作和收尾时间" };
   }
-  if (beats.length === 2) {
-    return { seconds: 15, reason: "两段情节推荐 15 秒（3 段，有转折不拖沓）" };
-  }
-  if (beats.length === 3) {
-    return { seconds: 15, reason: "三段情节推荐 15 秒（每段 5 秒，节奏利落）" };
-  }
-  if (beats.length <= 6) {
-    return { seconds: beats.length * 5, reason: `按 ${beats.length} 个情节点安排，每段约 5 秒` };
-  }
-  return { seconds: Math.min(60, beats.length * 5), reason: "情节较丰富，建议分段推进" };
+  return { seconds: Math.min(60, beats.length * 5), reason: `按 ${beats.length} 个情节点安排节奏` };
 }
 
-type WaitingTargetKind = "living_animal" | "living_person" | "vehicle" | "object_or_event";
+type LocalBeat = { visual: string; shotSize?: string; cameraMove?: string; sound?: string; continues?: boolean };
 
-const VEHICLE_TARGET_REGEX = /(公交车|公交|末班车|班车|校车|大巴|地铁|轻轨|火车|高铁|动车|列车|快车|出租车|网约车|计程车|电车|缆车|渡轮|轮船|船|飞机|航班|电梯)/;
-const LIVING_ANIMAL_REGEX = /(鸭|鹅|鸟|猫|狗|兔|狐狸|熊|鹿|鱼|青蛙|海豚|海鸥|小羊|小马|小猪|松鼠|仓鼠|熊猫|狼|狮|虎|宠物)/;
-const LIVING_PERSON_REGEX = /(妈妈|爸爸|母亲|父亲|父母|爸妈|家人|亲人|朋友|伙伴|好友|闺蜜|兄弟|姐妹|哥哥|姐姐|弟弟|妹妹|爷爷|奶奶|外公|外婆|老师|同学|同桌|同事|队友|战友|恋人|爱人|伴侣|女友|男友|妻子|丈夫|孩子|女儿|儿子|主人|他|她|故人|那个人|人)/;
-
-function classifyWaitingTarget(target: string | undefined, isWaterOrAnimal: boolean): WaitingTargetKind {
-  if (!target) return isWaterOrAnimal ? "living_animal" : "object_or_event";
-  if (VEHICLE_TARGET_REGEX.test(target)) return "vehicle";
-  if (LIVING_ANIMAL_REGEX.test(target)) return "living_animal";
-  if (LIVING_PERSON_REGEX.test(target)) return isWaterOrAnimal ? "living_animal" : "living_person";
-  return "object_or_event";
-}
-
-function extractProtagonistAndTarget(idea: string): {
-  hero: string;
-  target?: string;
-  targetKind: WaitingTargetKind;
-  isWaiting: boolean;
-  isWaterOrAnimal: boolean;
-} {
+// 只给未写结果的等待、寻找类短句补结局。已有下一步动作、明确否定或具体时间的，按原稿处理。
+function waitingStory(idea: string) {
   const clean = idea.trim().replace(/[。！？!?]+$/, "");
-  const waitingMatch = /^(?:一只|一个|一位|一条|一头)?([\u4e00-\u9fffA-Za-z0-9]{1,8}?)(?:每天|一直|独自|静静|正在|在[^\s，,。]{0,6})?(?:等待|等着|在等|寻找|找|盼着|守候)([\u4e00-\u9fffA-Za-z0-9]{1,8})/.exec(clean);
-  if (waitingMatch) {
-    const hero = waitingMatch[1]!.replace(/^(?:小)?/, m => m) || "主角";
-    const target = waitingMatch[2]!;
-    const isWaterOrAnimal = LIVING_ANIMAL_REGEX.test(hero);
-    return {
-      hero,
-      target,
-      targetKind: classifyWaitingTarget(target, isWaterOrAnimal),
-      isWaiting: true,
-      isWaterOrAnimal,
+  const match = /^(?:一只|一个|一位|一条|一头)?([\u4e00-\u9fffA-Za-z0-9]{1,12}?)(?:每天|一直|独自|静静|正在|站在[^\s，,。]{1,8}?|在[^\s，,。]{1,8}?)?(?:等待|等着|在等|等候|等|寻找|找|盼着|守候)([\u4e00-\u9fffA-Za-z0-9]{1,10})$/.exec(clean);
+  if (!match || /不等|没等|等到|等了|等等|等于|不再|没能|不到|找到了?|分钟|小时|秒钟?/.test(clean)) return;
+  const hero = match[1]!;
+  const target = match[2]!;
+  if (/^[了到]|回来|出现|离开|走了|开走|却|最后|结果|直到|但|然后/.test(target)) return;
+  const aquatic = /鸭|鹅|青蛙|鱼/.test(hero) && !/街|路口|车站|屋里/.test(clean);
+  const opening = { visual: clean + "。", shotSize: "中景", cameraMove: "平稳缓推" };
+  let middle: LocalBeat[];
+  let endings: Record<StoryVariationTone, LocalBeat>;
+  if (/公交|末班车|班车|校车|大巴|出租车|网约车|巴士/.test(target)) {
+    middle = [
+      { visual: `两束车灯拐过街角，${hero}向站牌前挪了一步。`, sound: "引擎声由远及近" },
+      { visual: `车没停。风卷起站牌下的一片落叶，擦过${hero}的鞋尖。`, sound: "汽车掠过的风声" },
+      { visual: `${hero}退回站牌下，望向空下来的车道。`, sound: "车流声渐远" },
+      { visual: `路口再次亮起车灯，这次灯光在${hero}面前停住。`, sound: "引擎减速声" },
+    ];
+    endings = {
+      warm: { visual: `${target}停靠，车门打开，暖光落在${hero}迈上台阶的脚尖。`, sound: "车门滑开，脚步踏上台阶" },
+      funnier: { visual: `${hero}刚转身要走，${target}在背后停下。迈出去的那只脚在半空拐了个弯，踏上车。`, sound: "气刹声，紧接着两声轻快的脚步" },
+      twist: { visual: `${target}停在面前，车门打开。车里每个座位上都坐着一个一模一样的${hero}。`, sound: "开门声后短暂安静" },
     };
+  } else if (/妈妈|爸爸|母亲|父亲|爸妈|家人|朋友|伙伴|哥哥|姐姐|弟弟|妹妹|爷爷|奶奶|主人|猫|鸭|鹅|狗|兔|狐狸|小熊|小鹿|小鸟/.test(target)) {
+    middle = aquatic ? [
+      { visual: `远处水面泛起波纹，${hero}循着涟漪靠近，却只有一片树叶漂来。`, sound: "水波轻响" },
+      { visual: `${hero}轻碰树叶，叶子在水面转了半圈。`, sound: "细碎的拨水声" },
+      { visual: `${hero}停在岸边，低下头看着自己的倒影。`, sound: "水声渐轻" },
+      { visual: `一阵熟悉的呼唤从背后传来，${hero}抬起头。`, sound: "由远及近的一声呼唤" },
+    ] : [
+      { visual: `风吹起一片落叶，${hero}闻声转头，身后空空的。`, sound: "枯叶沙沙声" },
+      { visual: `落叶打了个旋，停在${hero}脚边。` },
+      { visual: `${hero}垂下头，影子被斜阳拉长。` },
+      { visual: `另一道影子慢慢靠近，停在${hero}身旁。`, sound: "脚步声渐近" },
+    ];
+    endings = {
+      warm: { visual: `${target}从身后靠近，${hero}一回头，刚好依偎进怀里。`, sound: aquatic ? "轻柔水声和一声回应" : "轻轻的衣料摩擦声" },
+      funnier: { visual: `${hero}和${target}同时从两边探出头，鼻尖碰在一起，又一齐缩了回去。`, sound: "轻轻碰了一下" },
+      twist: { visual: aquatic ? `${hero}的倒影旁多了一个倒影，原来${target}一直就在身后。` : `${hero}猛地回头，${target}也正背对着${hero}，朝相反的方向张望。` },
+    };
+  } else return;
+  return { opening, middle, endings };
+}
+
+function expandShortIdeaBeats(idea: string, count: number, minCount: number, tone: StoryVariationTone): LocalBeat[] {
+  const story = waitingStory(idea);
+  if (!story) return actionCoverage(idea, count, minCount);
+  const middle = story.middle.slice(0, count - 2).map((part, i) => ({
+    ...part,
+    shotSize: i % 2 ? "特写" : "中近景",
+    cameraMove: "固定机位",
+  }));
+  return [story.opening, ...middle, { ...story.endings[tone], shotSize: "近景", cameraMove: "固定机位" }];
+}
+
+// 同一动作需要分段时，按顺序取起势、变化和落点，保留两端。明确的结果只在最后出现。
+function actionCoverage(text: string, count: number, minCount = count): LocalBeat[] {
+  const action = text.trim().replace(/[，,。；;]+$/, "");
+  const bloom = /^(.{1,28}?(?:花|花苞|花朵|花蕾|芙蓉|玫瑰|百合|牡丹|郁金香))([^，。]{0,15}?)(?:缓缓|慢慢|逐渐|悄然)?(?:绽放|盛开|开放|开花)$/.exec(action);
+  const steam = /^(.{1,28}?)，?(?:正|不停地|不断)?(?:冒出|冒着|冒起|升起|飘出|冒)(?:一缕缕?|袅袅|阵阵|白色的?)?(?:蒸汽|水汽|热气|白气)$/.exec(action);
+  const water = /(?<!旅)游(?!客|戏|玩|乐|行|园|览|艇)|漂流|漂浮|划船|泛舟/.test(action) && /水|河|池|湖|海|溪|鸭|鱼|鹅|舟|船/.test(action);
+  const drift = /^(.{1,18}?(?:叶|羽毛|花瓣|雪花|蒲公英|纸片|纸飞机|气球|花絮|柳絮))(飘过|飘向|飘落在|落在|飞过)([^，。]+)$/.exec(action);
+  let phases: string[];
+  let sound = "";
+  if (bloom) {
+    const subject = bloom[1]! + bloom[2]!;
+    phases = [
+      `${subject}含苞待放，外层花瓣慢慢舒展。`,
+      `${subject}最外层的花瓣向外翻展。`,
+      `${subject}一层层绽开，内侧花瓣仍合拢。`,
+      `${subject}内层花瓣舒展，花心若隐若现。`,
+      `${subject}花蕊间透进细细的光。`,
+      `${subject}展开最后几片花瓣，露出花心。`,
+    ];
+  } else if (steam) {
+    const opening = steam[1]!.replace(/[，,]$/, "");
+    const subject = opening.replace(/^(?:一个|一只|一把|一杯|一碗)/, "").replace(/在[^在]+$/, "") || opening;
+    phases = [
+      `${opening}，第一缕热气升起。`,
+      `${subject}上方的水汽连成一线。`,
+      `${subject}上方的热气卷成小旋涡。`,
+      `${subject}，两股水汽交汇，短暂遮住轮廓。`,
+      `${subject}，热气向两侧散开，轮廓重新清晰。`,
+      `${opening}，热气逐渐变薄，在上方散开。`,
+    ];
+  } else if (water) {
+    const moving = action.replace(/游回家$/, "游");
+    const reflected = /月亮|月光|月影|倒影|灯影/.test(action);
+    const reflection = /月亮|月影/.test(action) ? "碎光在身后重新合成一轮月亮。" : "身后的碎光重新合成完整的倒影。";
+    const who = /^(?:一只|一条|一艘|一尾|一群)?([^，,。]{0,12}?(?:鸭子?|鹅|鱼|青蛙|船|舟|天鹅|海豚|水獭|小熊|小狗|小猫))(?=在|沿|顺|向|往|追|游|漂|，|,)/.exec(moving)?.[1];
+    const direction = /向[左右前东南西北]|顺流|逆流/.exec(moving)?.[0] || "";
+    const medium = /雨/.test(action) ? "雨中，" : "";
+    const motion = /游/.test(moving) ? "游" : "漂";
+    const subject = who ? medium + who + direction + motion + "过水面" : moving;
+    const finish = who && /游回家$/.test(action) ? medium + who + direction + "游回家" : action;
+    phases = [
+      `${moving}，身后划出一道细纹。`,
+      `${subject}，两侧漾开细密的涟漪。`,
+      `${subject}，` + (reflected ? "水波把倒影打碎成一片片亮光。" : "身后拖出一道渐宽的水痕。"),
+      `${subject}，水波一圈圈向外推开。`,
+      `${subject}，身后的水痕渐渐变浅。`,
+      `${finish}，` + (reflected ? reflection : "尾波散开，水面慢慢平静。"),
+    ];
+    sound = /雨/.test(action) ? "细雨声和轻轻的拨水声" : "轻柔的水波声";
+  } else if (drift) {
+    const subject = drift[1]!;
+    const destination = drift[3]!;
+    const falling = drift[2]!.includes("落");
+    phases = [
+      `${subject}刚从画面` + (falling ? "上方" : "一侧") + `飘入，远处是${destination}。`,
+      `${subject}朝${destination}飘去，在风里微微倾斜。`,
+      `${subject}在风中轻轻翻转，背景是${destination}。`,
+      `${subject}顺风向前，${destination}渐渐清晰。`,
+      `${subject}靠近${destination}，移动渐缓。`,
+      `${action}，` + (falling ? "轻颤两下，停住。" : "沿原方向飘出画面。"),
+    ];
+  } else {
+    // ACT: 动作不明确时用最少的段数，不猜测人物、表情或新的剧情。
+    count = minCount;
+    const sentence = /[！？!?]$/.test(action) ? action : action + "。";
+    phases = ["从动作将起时开始，交代位置。", "动作刚开始，突出轮廓变化。", "动作进行中，细节清晰。", "保持原来的动作方向。", "接近动作终点，速度放缓。", "动作完成，停留一拍。"]
+      .map(focus => sentence + focus);
   }
-  const leadMatch = /^(?:一只|一个|一位|一条|一头|一群)?([\u4e00-\u9fff]{1,6}?)(?:在|去|把|向|给|想要|决定|发现|走|跑|看|拿|捧|追|坐|站)/.exec(clean);
-  const hero = leadMatch?.[1]?.trim() || "主角";
-  const isWaterOrAnimal = LIVING_ANIMAL_REGEX.test(hero);
+  return Array.from({ length: count }, (_, i) => ({
+    visual: phases[Math.floor(i * (phases.length - 1) / (count - 1))]!,
+    shotSize: i === 0 ? "中景" : i === count - 1 ? "中近景" : i % 2 ? "特写" : "近景",
+    cameraMove: water || drift ? "平稳跟拍" : "固定机位",
+    sound,
+    continues: i > 0,
+  }));
+}
+
+// 局部改结尾只取本段已有物象。再次切换时替换上一次补的动作，避免越改越长。
+function endingAccents(visual: string): Record<StoryVariationTone, string> {
+  if (/水波|倒影|水面|尾波|涟漪|游回家|向[左右]游/.test(visual)) return {
+    warm: "最后一圈涟漪映着微光，慢慢散开。",
+    funnier: "水面刚静下来，一串小气泡又接连冒头。",
+    twist: "水面静下来，倒影里却多了一圈逆向扩散的波纹。",
+  };
+  if (/绽放|花瓣|花蕊/.test(visual)) return {
+    warm: "光线透过花瓣，细密的纹理渐渐亮起。",
+    funnier: "一滴露珠沿花瓣滑下，弹到下一片花瓣上。",
+    twist: "焦点落在花瓣的露珠上，里面倒映着整朵花。",
+  };
+  if (/水汽|热气|蒸汽/.test(visual)) return {
+    warm: "最后一缕水汽在暖光里淡去。",
+    funnier: "刚安静一瞬，又噗地冒出一个小气圈。",
+    twist: "水汽散去，背后的影子还在缓缓升腾。",
+  };
+  if (/纸飞机|信封|画册|书页|信纸/.test(visual)) return {
+    warm: "一道暖光慢慢移过纸边。",
+    funnier: "纸角被风掀起，刚落下又悄悄翘了一次。",
+    twist: "纸面透光，背面隐约显出另一幅小画。",
+  };
   return {
-    hero,
-    targetKind: isWaterOrAnimal ? "living_animal" : "object_or_event",
-    isWaiting: /(等待|等着|在等|守候|盼着|寻找|找妈妈|找家)/.test(clean),
-    isWaterOrAnimal,
+    warm: "动作放缓，暖光勾出轮廓，静静停住。",
+    funnier: "故意停半拍，最后的小动作又快又轻地补了一下。",
+    twist: "焦点向后移，刚才的一幕竟是玻璃上的映像。",
   };
 }
 
-/** 将一句话简单创意补全为有开场、意外误会、情绪低谷与反转/温暖高潮的起承转合分拍，杜绝重复等待与拟人违和。 */
-function expandShortIdeaBeats(idea: string, count: number, tone: StoryVariationTone = "warm"): {
-  visual: string;
-  shotSize: string;
-  cameraMove: string;
-  sound: string;
-  dialogue?: string;
-}[] {
-  const { hero, target, targetKind, isWaiting, isWaterOrAnimal } = extractProtagonistAndTarget(idea);
-  const cleanIdea = idea.trim().replace(/[，,；;]*$/, "");
-  const isDuckOrWater = /(鸭|鹅|青蛙|水|河|湖|池|岸)/.test(cleanIdea);
-
-  if (isWaiting && targetKind === "vehicle") {
-    const vehicle = target || "末班车";
-    const core = [
-      {
-        visual: `${cleanIdea.endsWith("。") ? cleanIdea : cleanIdea + "。"}站台暖黄路灯下，${hero}清晰入画，不时望向来车方向，神情专注又带着几分期待。`,
-        shotSize: "中景",
-        cameraMove: "平稳缓推",
-        sound: "城市夜晚柔和的车流声与微风声",
-      },
-      {
-        visual: tone === "funnier"
-          ? `远处亮起一束车灯由远及近，${hero}眼睛一亮赶紧收好东西往前跨了一步，结果那辆车开到眼前却只是一辆路过的洒水车，${hero}急忙往后退了半步愣在原地。`
-          : `远处拐角亮起两束车灯由远及近，${hero}眼睛一亮连忙往前迈了一步准备招手，车开近才发现是另一路车呼啸而过，只带起一阵微风。`,
-        shotSize: "中近景",
-        cameraMove: "轻快跟拍",
-        sound: "由远及近的引擎声随后呼啸而过",
-      },
-      {
-        visual: `夜风吹过站牌，天色更深了一些，${hero}轻轻叹了口气，低头看了看时间，肩膀微微垂下来。`,
-        shotSize: "近景",
-        cameraMove: "缓慢推进",
-        sound: "街道暂时安静下来，只有轻微风声",
-      },
-      {
-        visual: tone === "funnier"
-          ? `正准备认命步行回家时，期待已久的${vehicle}一个漂亮的转弯稳稳停在脚边，车门滑开，里面亮着暖黄的灯，${hero}瞬间精神抖擞小跑着上了车。`
-          : tone === "twist"
-            ? `${vehicle}还没到，${hero}口袋里的手机忽然亮起一条意料之外的消息，他看着屏幕愣了一秒随即嘴角扬起，转身朝反方向快步跑去。`
-            : `就在这时一束温暖的车灯从远处平稳驶来，期待已久的${vehicle}缓缓停在身前，车门滑开透出暖黄灯光，${hero}松了口气笑着踏上车厢。`,
-        shotSize: "近景转特写",
-        cameraMove: "温和缓推后定格",
-        sound: tone === "twist"
-          ? "清脆的一声消息提示音，随后是轻快的脚步声"
-          : "平稳的刹车声与车门滑开声，暖意融融",
-      },
-    ];
-    if (count <= 3) return [core[0]!, core[1]!, core[3]!];
-    if (count === 4) return core;
-    const expanded = [
-      core[0]!,
-      core[1]!,
-      {
-        visual: `${hero}退回站牌下紧了紧衣领，目光扫过电子站牌上的到站提示，又朝远处望了一眼。`,
-        shotSize: "全景",
-        cameraMove: "固定机位",
-        sound: "轻微的脚步声与远处城市背景声",
-      },
-      core[2]!,
-      {
-        visual: `忽然远处路口的红灯变绿，一道熟悉的轮廓和车灯缓缓拐进这条街，${hero}猛地抬起头，眼里重新亮起光。`,
-        shotSize: "特写",
-        cameraMove: "固定机位",
-        sound: "清晰的引擎声由远及近",
-      },
-      core[3]!,
-    ];
-    return expanded.slice(0, count);
-  }
-
-  if (isWaiting && targetKind === "object_or_event") {
-    const thing = target || "期待的回应";
-    const core = [
-      {
-        visual: `${cleanIdea.endsWith("。") ? cleanIdea : cleanIdea + "。"}光线柔和，${hero}清晰入画，专注地留意着周围动静，满心期待着${thing}。`,
-        shotSize: "中景",
-        cameraMove: "平稳缓推",
-        sound: "安静细腻的自然环境声",
-      },
-      {
-        visual: tone === "funnier"
-          ? `忽然一阵清脆动静打破安静，${hero}兴奋地立刻起身凑过去查看，结果却只是一场啼笑皆非的小乌龙，${hero}忍不住挠了挠头笑出声。`
-          : `忽然传来一阵细微动静，${hero}眼睛一亮立刻上前查看，凑近才发现只是虚惊一场，期待的${thing}还没有真正到来。`,
-        shotSize: "中近景",
-        cameraMove: "轻快跟拍",
-        sound: "突然一声轻响，急促脚步随后停住",
-      },
-      {
-        visual: `光线渐渐沉下来，周围静了几分，${hero}略显失落地停下动作，安静地呼出一口气。`,
-        shotSize: "近景",
-        cameraMove: "缓慢推进",
-        sound: "环境声放轻，留出一拍安静",
-      },
-      {
-        visual: tone === "funnier"
-          ? `就在${hero}刚打算放弃转身的那一秒，期待已久的${thing}出人意料地正好出现，${hero}先是一愣，随即开心地扬起嘴角。`
-          : tone === "twist"
-            ? `镜头微微拉开，原来比${thing}更意想不到的惊喜正悄悄出现在视线角落，${hero}看清后眼神骤然一亮。`
-            : `就在这一刻，光线柔和地铺开，期待已久的${thing}终于如约而至，${hero}看着眼前这一幕轻轻扬起嘴角，留出一拍温柔余韵。`,
-        shotSize: "近景转特写",
-        cameraMove: "温和缓推后定格",
-        sound: "清脆温柔的落定声，氛围暖意回升",
-      },
-    ];
-    if (count <= 3) return [core[0]!, core[1]!, core[3]!];
-    if (count === 4) return core;
-    const expanded = [
-      core[0]!,
-      core[1]!,
-      {
-        visual: `${hero}把周围简单整理了一下，又耐心多等了片刻，目光里透着不愿放弃的执着。`,
-        shotSize: "全景",
-        cameraMove: "固定机位",
-        sound: "细碎轻柔的动作与环境声",
-      },
-      core[2]!,
-      {
-        visual: `忽然一道细微的光影或声响再次引起注意，${hero}停下准备离开的脚步，重新转过身来。`,
-        shotSize: "特写",
-        cameraMove: "固定机位",
-        sound: "清晰的提示声或光线变化的轻响",
-      },
-      core[3]!,
-    ];
-    return expanded.slice(0, count);
-  }
-
-  if (isWaiting) {
-    const isAnimalStory = targetKind === "living_animal" || isWaterOrAnimal;
-    const embraceLine = /(鸭|鹅|鸟)/.test(hero)
-      ? `一双温暖的大翅膀从身后轻轻抱住了${hero}，${hero}惊喜地转头蹭进怀里`
-      : isAnimalStory
-        ? `${target || "家人"}从身后轻轻走近，温柔地依偎着护住${hero}，${hero}惊喜地蹭进怀里`
-        : `${target || "熟悉的人"}从身后轻轻走近拍了拍${hero}的肩，温柔地张开双臂拥抱，${hero}惊喜地回头露出笑意`;
-
-    const place = isDuckOrWater ? "水岸边" : "熟悉的路口";
-    const decoy = isDuckOrWater
-      ? `远处水面忽然泛起一圈波纹，${hero}眼睛一亮，兴奋地小跑过去，凑近一看却只是一片随水漂来的树叶`
-      : `远处忽然传来轻响并晃过一道身影，${hero}眼睛一亮兴奋地快步走过去，凑近一看却只是风吹过的一片落叶`;
-    const funnyDecoy = isDuckOrWater
-      ? `远处水面突然扑腾出大水花，${hero}兴奋地冲过去准备扑进怀里，却和一只同样一脸懵的小青蛙撞了个满怀`
-      : `远处拐角晃出一道熟悉的影子，${hero}激动地迎上去挥手，走近一看却是一只刚好路过的大橘猫，双方同时愣住`;
-    const lowPoint = isDuckOrWater
-      ? `天色渐渐暗下来，晚风吹过${place}，${hero}失落地垂下脑袋，安静地缩成一小团`
-      : `天色渐渐暗下来，路灯亮起暖黄的微光，${hero}失落地低下头，肩膀微微垂下`;
-    const extraBridge = isDuckOrWater
-      ? `${hero}把那片树叶轻轻推回水里，回头看了看空荡荡的岸边，准备独自往回走`
-      : `${hero}停住脚步最后回头望了一眼远处，准备独自往回走`;
-    const endingByTone: Record<StoryVariationTone, { visual: string; sound: string; dialogue?: string }> = {
-      warm: {
-        visual: `就在这时身后传来熟悉的轻柔声响，${embraceLine}，暖光洒满整个画面。`,
-        sound: "轻柔的脚步与水波声，温暖轻快的一声回应",
-      },
-      funnier: {
-        visual: isAnimalStory
-          ? `正准备垂头离开时，${target || "家人"}嘴里叼着一朵小花从旁边的草丛探出头来，原来刚才一直在悄悄找礼物，${hero}先愣住随即开心地原地转圈。`
-          : `正准备转身离开时，${target || "老友"}手里藏着一份小惊喜从旁边探出头来，${hero}先愣住随即忍不住笑出声。`,
-        sound: isAnimalStory ? "草丛沙沙一响，紧接着一声俏皮轻快的笑声" : "轻快的一声招呼，紧接着爽朗的笑声",
-      },
-      twist: {
-        visual: isDuckOrWater
-          ? `忽然水面倒影里多出了一双温柔注视的眼睛——原来${target || "妈妈"}早就悄悄守在身后的暖光里，正轻轻招手示意它回头。`
-          : `忽然身后的玻璃橱窗映出一道熟悉的身影——原来${target || "家人"}早就悄悄站在暖光里，正笑着朝${hero}招手。`,
-        sound: "环境声短暂停顿半拍，随后响起轻柔温暖的呼唤",
-      },
-    };
-
-    const core = [
-      {
-        visual: `${cleanIdea.endsWith("。") ? cleanIdea : cleanIdea + "。"}光线柔和，${hero}清晰入画，神情专注地望着远方，满眼期待。`,
-        shotSize: "中景",
-        cameraMove: "平稳缓推",
-        sound: isDuckOrWater ? "轻柔的微风与细碎水波声" : "安静柔和的环境微风声",
-      },
-      {
-        visual: `${tone === "funnier" ? funnyDecoy : decoy}。`,
-        shotSize: "中近景",
-        cameraMove: "轻快跟拍",
-        sound: isDuckOrWater ? "水面咕咚一响，急促轻快的小跑声随后停住" : "突然一声轻响，急促脚步声戛然而止",
-      },
-      {
-        visual: `${lowPoint}。`,
-        shotSize: "近景",
-        cameraMove: "缓慢推进",
-        sound: "风声放轻，周围安静下来",
-      },
-      {
-        visual: endingByTone[tone].visual,
-        shotSize: "近景转特写",
-        cameraMove: "温和缓推后定格",
-        sound: endingByTone[tone].sound,
-      },
-    ];
-
-    if (count <= 3) return [core[0]!, core[1]!, core[3]!];
-    if (count === 4) return core;
-
-    const expanded = [
-      core[0]!,
-      core[1]!,
-      {
-        visual: `${extraBridge}。`,
-        shotSize: "全景",
-        cameraMove: "固定机位",
-        sound: isDuckOrWater ? "轻轻拨水声与暮色虫鸣" : "轻微的脚步声在安静空气里回响",
-      },
-      core[2]!,
-      {
-        visual: `忽然一片温暖的光影落到${hero}身前，${hero}听见熟悉的声音猛地抬起头，眼神瞬间亮了起来。`,
-        shotSize: "特写",
-        cameraMove: "固定机位",
-        sound: "一声轻柔熟悉的呼唤由远及近",
-      },
-      core[3]!,
-    ];
-    while (expanded.length < count) {
-      expanded.splice(2, 0, {
-        visual: `${hero}沿着${place}又往前走了一小段，仔细张望每个角落。`,
-        shotSize: "中景",
-        cameraMove: "侧面平稳跟拍",
-        sound: isWaterOrAnimal ? "轻巧的脚步与草叶沙沙声" : "细微的环境声与轻快步声",
-      });
-    }
-    return expanded.slice(0, count);
-  }
-
-  // 通用单句创意（非等待型）：构建「建立目标 → 意外小波折 → 专注应对/情绪转折 → 惊喜或温暖落幕」
-  const genericEnding: Record<StoryVariationTone, { visual: string; sound: string }> = {
-    warm: {
-      visual: `${hero}停下动作，看着眼前的成果或回应轻轻扬起嘴角，暖光落在细节上，留出一拍温柔余韵。`,
-      sound: "清脆的落定声后，留出柔和温暖的环境余韵",
-    },
-    funnier: {
-      visual: `本以为万无一失，结果一个小意外让画面瞬间出现可爱反差，${hero}呆愣半秒后忍不住得意地晃了晃脑袋。`,
-      sound: "噗的一声俏皮反差音效，停顿半拍后轻快收尾",
-    },
-    twist: {
-      visual: `镜头缓缓拉开，角落里浮现出一个让人意想不到的新线索——原来这一切只是更大秘密的开始。`,
-      sound: "一声微妙的清脆声响打破安静，留下悬念余韵",
-    },
-  };
-
-  const generic = [
-    {
-      visual: `${cleanIdea.endsWith("。") ? cleanIdea : cleanIdea + "。"}开场前两秒${hero}清晰入画，目标与动作一目了然。`,
-      shotSize: "中景",
-      cameraMove: "平稳缓推",
-      sound: "贴合场景的自然环境声与开场动作声",
-    },
-    {
-      visual: `${hero}正兴冲冲往前推进时，眼前忽然冒出一个意想不到的小插曲，${hero}脚步一顿，好奇又紧张地凑近打量。`,
-      shotSize: "中近景",
-      cameraMove: "轻快跟拍",
-      sound: "突然一声轻巧的意外声响",
-    },
-    {
-      visual: `${hero}一时有点犯难地皱起眉，安静想了一秒，忽然灵机一动，换了一种意想不到的方式再次尝试。`,
-      shotSize: "近景",
-      cameraMove: "固定机位",
-      sound: "短暂停顿后响起利落的动作音效",
-    },
-    {
-      visual: genericEnding[tone].visual,
-      shotSize: "近景转特写",
-      cameraMove: "温和缓推后定格",
-      sound: genericEnding[tone].sound,
-    },
-  ];
-  if (count <= 2) return [generic[0]!, generic[3]!];
-  if (count === 3) return [generic[0]!, generic[1]!, generic[3]!];
-  if (count === 4) return generic;
-  const extended = [
-    generic[0]!,
-    generic[1]!,
-    {
-      visual: `周围的景物也跟着起了变化，细节特写放大了这个小波折带来的紧张感与趣味。`,
-      shotSize: "特写",
-      cameraMove: "固定机位",
-      sound: "清晰放大的细节音效",
-    },
-    generic[2]!,
-    {
-      visual: `新办法果然见效，画面节奏明快起来，${hero}顺势把最关键的一步稳稳完成。`,
-      shotSize: "中景",
-      cameraMove: "平稳跟拍",
-      sound: "流畅明快的动作推进声",
-    },
-    generic[3]!,
-  ];
-  return extended.slice(0, count);
-}
-
-/** 免费本地切换故事方向（更温暖 / 更有趣 / 换个反转结尾），保留已拍镜头，无需消耗文本模型额度。 */
 export function transformLocalStoryVariation(options: {
   source: string;
   shots: readonly StoryShot[];
   tone: StoryVariationTone;
-  endingOnly?: boolean;
-}): { shots: StoryShot[]; summary: string } {
-  const idea = parseStoryIdea(options.source).text || options.shots[0]?.visual || "我的短片";
-  const count = Math.max(2, options.shots.length);
-  const generated = expandShortIdeaBeats(idea, count, options.tone);
-
-  if (options.endingOnly && options.shots.length >= 2) {
-    const lastIdx = options.shots.length - 1;
-    const lastBeat = generated.at(-1)!;
-    const nextShots = options.shots.map((shot, idx) => {
-      if (idx !== lastIdx || shot.pendingTaskId) return shot;
-      return {
-        ...shot,
-        promptOverride: undefined,
-        visual: lastBeat.visual,
-        shotSize: lastBeat.shotSize,
-        cameraMove: lastBeat.cameraMove,
-        sound: lastBeat.sound,
-      };
-    });
-    const label = options.tone === "funnier" ? "趣味反差结尾" : options.tone === "twist" ? "悬念反转结尾" : "温暖回甘结尾";
-    return { shots: nextShots, summary: `已为你换上「${label}」，前面的画面与已拍片段均保持不变。` };
+}): { shots: StoryShot[] } | { message: string } {
+  const { shots, tone } = options;
+  const last = shots.at(-1);
+  if (!last || shots.length < 2) return { message: "直接点击画面即可修改这一段" };
+  if (last.pendingTaskId || last.versions?.length || last.adoptedVersionId) {
+    return { message: "结尾已拍摄或正在拍摄，已保留原片段" };
+  }
+  if (last.userEdited || last.promptOverride?.trim()) {
+    return { message: "结尾已手动修改，点击最后一段可继续编辑" };
   }
 
-  const preservedEdited: number[] = [];
-  const nextShots = options.shots.map((shot, idx) => {
-    if (shot.pendingTaskId || adoptedVideoVersion(shot) || shot.versions?.length) return shot;
-    if (shot.userEdited) {
-      preservedEdited.push(shot.shotNumber || idx + 1);
-      return shot;
-    }
-    const beat = generated[idx];
-    if (!beat) return shot;
-    return {
-      ...shot,
-      promptOverride: undefined,
-      visual: beat.visual,
-      shotSize: beat.shotSize,
-      cameraMove: beat.cameraMove,
-      sound: beat.sound,
-    };
-  });
-  const label = options.tone === "funnier" ? "趣味反差版" : options.tone === "twist" ? "悬念反转版" : "温暖治愈版";
-  const preservedNote = preservedEdited.length ? `（已保留你手动修改的第 ${preservedEdited.join("、")} 段）` : "";
-  return { shots: nextShots, summary: `已切换为「${label}」起承转合方案，共 ${nextShots.length} 段${preservedNote}。` };
+  const waiting = waitingStory(readSceneDirection(options.source).text);
+  let visual: string;
+  let sound = last.sound;
+  if (waiting && Object.values(waiting.endings).some(ending => ending.visual === last.visual)) {
+    visual = waiting.endings[tone].visual;
+    sound = waiting.endings[tone].sound || "";
+  } else {
+    const accents = endingAccents(last.visual);
+    const previous = Object.values(accents).find(accent => last.visual.endsWith(accent));
+    const base = previous ? last.visual.slice(0, -previous.length) : last.visual.trim().replace(/[，,；;]+$/, "");
+    visual = base + (/[。！？!?]$/.test(base) ? "" : "。") + accents[tone];
+  }
+  if (visual === last.visual) return { message: "当前已是这个结尾" };
+  return { shots: [...shots.slice(0, -1), { ...last, visual, sound }] };
 }
 
-/** 保留完整原句和结局。用户只写了一句简短想法时，自动构思有误会、转折与落点的起承转合，不再重复同一动作。 */
+/** 优先保留作者写下的完整动作，只有指定时长超过一段的上限时才延展短创意。 */
 export function buildLocalDurationDraft(source: string, targetSeconds: number, tone: StoryVariationTone = "warm"): StoryShot[] {
-  const idea = parseStoryIdea(source).text;
-  const total = Math.max(5, Math.min(60, Math.round(targetSeconds)));
+  const { text, cameraMove, shotSize } = readSceneDirection(source);
+  const total = Number.isFinite(targetSeconds) ? Math.max(5, Math.min(60, Math.round(targetSeconds))) : 5;
   const minCount = Math.ceil(total / 10);
-  const beats = storyBeats(idea, minCount);
-  const desiredCount = beats.length <= 1
-    ? Math.max(minCount, Math.min(6, Math.max(1, Math.floor(total / 5))))
-    : Math.min(Math.floor(total / 5), Math.max(minCount, beats.length));
-
-  // 单句简短创意需要多段时，用完整的起承转合替代单调重复（如“等待/张望/抬头/低头”）。
-  if (beats.length <= 1 && desiredCount >= 2) {
-    const arcBeats = expandShortIdeaBeats(idea, desiredCount, tone);
-    const durations = draftDurations(arcBeats.map(b => b.visual), total);
-    return arcBeats.map((beat, i) => {
-      const shot = newShot(beat.visual);
-      shot.shotNumber = i + 1;
-      shot.durationSeconds = durations[i]!;
-      shot.shotSize = beat.shotSize;
-      shot.cameraMove = beat.cameraMove;
-      shot.sound = beat.sound;
-      if (beat.dialogue) shot.dialogue = beat.dialogue;
-      shot.continuityNote = i === 0
-        ? "开头两秒让主角清晰入画并建立期待"
-        : i === arcBeats.length - 1
-          ? `延续前文主角外观与环境光线，呈现完整情绪落点并停一拍收尾`
-          : `延续开场「${idea.slice(0, 40)}」的主角外观与环境，承接上段情绪变化`;
-      return shot;
+  const beats = localBeats(text);
+  const parts: LocalBeat[] = [];
+  if (beats.length <= 1 && minCount > 1) {
+    const count = cameraMove ? minCount : Math.min(6, Math.floor(total / 5));
+    parts.push(...expandShortIdeaBeats(text, count, minCount, tone));
+  } else if (beats.length > 1 && beats.length < minCount) {
+    // 够用的原句不拆。只延展需要多占一段的动作，结尾仍留在最后。
+    beats.forEach((action, i) => {
+      const count = Math.ceil((i + 1) * minCount / beats.length) - Math.ceil(i * minCount / beats.length);
+      if (count > 1) parts.push(...actionCoverage(action, count));
+      else parts.push({ visual: action });
     });
+  } else {
+    const count = Math.max(1, Math.min(Math.floor(total / 5), beats.length));
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor(i * beats.length / count);
+      const end = Math.floor((i + 1) * beats.length / count);
+      const visual = beats.slice(start, end).join(" ").replace(/[，,；;]$/, "").trim() || text;
+      parts.push({ visual });
+    }
   }
-
-  const count = desiredCount;
-  const actions = Array.from({ length: count }, (_, i) => {
-    const start = Math.floor(i * beats.length / count);
-    const end = Math.max(start + 1, Math.floor((i + 1) * beats.length / count));
-    return beats.slice(start, end).join(" ").replace(/[，,；;]$/, "").trim() || idea;
-  });
-  const durations = draftDurations(actions, total);
-  const details = [
-    "画面靠近，展现动作引发的第一个具体变化与情绪反应。",
-    "顺着主角的视线与动作方向，带出周围景物的呼应变化。",
-    "情节出现一点小波折，主角神情微变，紧接着做出新的应对。",
-    "动作收束到关键细节上，给下一拍的情绪落点做好铺垫。",
-  ];
-  return actions.map((action, i) => {
-    const beat = Math.floor(i * beats.length / count);
-    const first = Math.ceil(beat * count / Math.max(beats.length, 1));
-    const continuing = i > first && beats.length < count;
-    const continues = Math.floor((i + 1) * beats.length / count) === beat;
-    const ending = i === count - 1;
-    const detail = details[(i - first - 1) % details.length];
-    const end = "动作落定，主角神情有了明确变化，停一拍看清眼前的画面。";
-    const shot = newShot(!continuing ? action : continues && detail ? detail : end);
+  const durations = draftDurations(parts.map(part => part.visual), total);
+  return parts.map((part, i) => {
+    const shot = newShot(part.visual);
     shot.shotNumber = i + 1;
     shot.durationSeconds = durations[i]!;
-    shot.shotSize = i === 0 ? "中景" : ending ? "近景" : i % 2 === 1 ? "特写" : "全景";
-    shot.cameraMove = continuing || i % 2 === 1 ? "固定机位" : "平稳缓推";
-    const direction = continuing
-      ? "承接上一段的动作「" + action + "」，推进新的细节变化，不要重演开头"
-      : i > 0 ? "上段已发生「" + actions[i - 1]!.slice(-80) + "」，只表现新的变化" : "开头两秒直接呈现主体与动作";
-    const focus = continues ? "只表现这个动作的" + (continuing ? "中间转折" : "起始状态") + "，暂不揭示结果"
-      : ending ? "按原文呈现结果，让观众看清最后的画面，停一拍收尾" : "保留动作的落点，给下一段留出衔接";
-    const identity = i > 0 && action !== actions[0] ? "延续开场「" + actions[0]!.slice(0, 60) + "」中的主体外观与道具" : "";
-    shot.continuityNote = [direction, focus, identity].filter(Boolean).join("。");
+    shot.shotSize = shotSize || (cameraMove ? "" : part.shotSize || "");
+    shot.cameraMove = cameraMove || part.cameraMove || "";
+    shot.sound = part.sound || "";
+    if (parts.length === 1) shot.continuityNote = "开场直接入画，动作自然连贯，末尾停一拍";
+    else if (part.continues) shot.continuityNote = "承接上一段的动作";
+    else if (i === parts.length - 1) shot.continuityNote = "最后的画面停一拍";
     return shot;
   });
 }
@@ -1479,7 +1270,7 @@ export async function createLocalStory(
   const plainIdea = isPlainStoryIdea(source, parsed);
   const idea = plainIdea ? parseStoryIdea(source) : undefined;
   const targetSeconds = idea ? opts.targetSeconds || idea.targetSeconds : undefined;
-  // 智能时长根据故事丰富度自动推荐（一句话创意默认 20 秒起承转合，不强行拉长也不缩成单镜）。
+  // 仅新建普通故事时推荐时长，原稿、对白和手选时长优先。
   const smartSeconds = idea && !targetSeconds && parsed.shots.length <= 12
     ? recommendStoryDuration(source).seconds : undefined;
   const draftSeconds = targetSeconds ?? smartSeconds;
@@ -1512,7 +1303,6 @@ export async function createLocalStory(
     selected: shots[0]!.id,
     viewMode: "simple",
     targetSeconds,
-    autoExpand: opts.autoExpand === true && plainIdea && parsed.shots.length <= 2,
     order: shotOrder(shots),
     assets,
     production,

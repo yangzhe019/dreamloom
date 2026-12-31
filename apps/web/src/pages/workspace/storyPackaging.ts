@@ -89,6 +89,24 @@ function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
   return lines;
 }
 
+// 双行标题优先按词换行，避免第二行只剩一两个字。手动换行按原样保留。
+function balanceTitle(ctx: CanvasRenderingContext2D, text: string, lines: string[], maxWidth: number) {
+  if (lines.length !== 2 || text.includes("\n") || !Intl.Segmenter) return lines;
+  let best = lines;
+  let difference = Infinity;
+  for (const { index } of new Intl.Segmenter("zh", { granularity: "word" }).segment(text)) {
+    const first = text.slice(0, index).trim();
+    const last = text.slice(index).trim();
+    if (!first || !last || /^[，。！？、；：,.!?”」》]/.test(last) || /[“「《]$/.test(first)) continue;
+    const a = ctx.measureText(first).width;
+    const b = ctx.measureText(last).width;
+    if (Math.max(a, b) > maxWidth || Math.abs(a - b) >= difference) continue;
+    difference = Math.abs(a - b);
+    best = [first, last];
+  }
+  return best;
+}
+
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(blob => {
@@ -128,6 +146,7 @@ export async function renderTitleOverlayPng(options: {
     ctx.font = `700 ${baseSize}px ${CJK_FONT_STACK}`;
     titleLines = wrapTextLines(ctx, title, maxWidth);
   }
+  titleLines = balanceTitle(ctx, title, titleLines, maxWidth);
   const lineHeight = baseSize * 1.24;
   const startY = centerY - ((titleLines.length - 1) * lineHeight) / 2;
 
@@ -421,6 +440,9 @@ export async function renderSmartCoverPng(options: {
     ctx.drawImage(img, (width - drawW) / 2, (height - drawH) * verticalBias, drawW, drawH);
   }
 
+  const headline = options.headline.trim();
+  if (!headline) return canvasToPngBlob(canvas);
+
   // 根据排字区域绘制柔和方向性暗角，确保标题高对比可读且画面主体通透
   const scrim = ctx.createLinearGradient(0, 0, 0, height);
   if (placement === "top" || placement === "upper_left") {
@@ -437,9 +459,6 @@ export async function renderSmartCoverPng(options: {
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, width, height);
 
-  const headline = options.headline.trim();
-  if (!headline) return canvasToPngBlob(canvas);
-
   const isSquare = options.aspect === "1:1";
   const isLandscape = options.aspect === "16:9";
   let baseSize = isLandscape
@@ -448,16 +467,17 @@ export async function renderSmartCoverPng(options: {
       ? Math.round(width * 0.092)
       : Math.round(width * 0.098);
 
-  ctx.font = `800 ${baseSize}px ${CJK_FONT_STACK}`;
+  ctx.font = `700 ${baseSize}px ${CJK_FONT_STACK}`;
   const maxTextWidth = placement === "upper_left" ? width * 0.72 : width * 0.84;
   // 长标题按比例缩小到两行，避免丢掉最后几个字。
   let lines = wrapTextLines(ctx, headline, maxTextWidth);
   while (lines.length > 2 && baseSize > 32) {
     baseSize -= 2;
-    ctx.font = `800 ${baseSize}px ${CJK_FONT_STACK}`;
+    ctx.font = `700 ${baseSize}px ${CJK_FONT_STACK}`;
     lines = wrapTextLines(ctx, headline, maxTextWidth);
   }
-  const lineHeight = baseSize * 1.2;
+  lines = balanceTitle(ctx, headline, lines, maxTextWidth);
+  const lineHeight = baseSize * 1.25;
 
   const anchorX = placement === "upper_left" ? Math.round(width * 0.09) : width / 2;
   ctx.textAlign = placement === "upper_left" ? "left" : "center";
@@ -477,8 +497,8 @@ export async function renderSmartCoverPng(options: {
   // 精致排字：使用细腻描边+柔和投影（不用厚重白框挡住画面）
   ctx.save();
   ctx.lineJoin = "round";
-  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
-  ctx.shadowBlur = Math.round(baseSize * 0.28);
+  ctx.shadowColor = "rgba(0, 0, 0, 0.46)";
+  ctx.shadowBlur = Math.round(baseSize * 0.2);
   ctx.shadowOffsetY = Math.round(baseSize * 0.06);
 
   if (options.titleStyle === "cinema_gold") {
@@ -492,11 +512,11 @@ export async function renderSmartCoverPng(options: {
   } else if (options.titleStyle === "warm_story") {
     ctx.fillStyle = "#fff4df";
     ctx.strokeStyle = "rgba(56, 32, 16, 0.86)";
-    ctx.lineWidth = Math.max(6, Math.round(baseSize * 0.085));
+    ctx.lineWidth = Math.max(2, Math.round(baseSize * 0.034));
   } else {
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "rgba(10, 14, 18, 0.75)";
-    ctx.lineWidth = Math.max(4, Math.round(baseSize * 0.065));
+    ctx.lineWidth = Math.max(2, Math.round(baseSize * 0.026));
   }
 
   lines.forEach((line, idx) => {
@@ -534,7 +554,7 @@ export async function renderCoverImagePng(options: {
   const aspect: CoverAspectPreset = width > height ? "16:9" : width === height ? "1:1" : "9:16";
   return renderSmartCoverPng({
     aspect,
-    titleStyle: options.titleStyle === "none" ? "cinema_gold" : options.titleStyle,
+    titleStyle: options.titleStyle === "none" ? "minimal_white" : options.titleStyle,
     headline: options.title,
     subline: options.subtitle,
     placement: options.placement ?? "bottom",

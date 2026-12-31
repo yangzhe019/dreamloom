@@ -1,13 +1,14 @@
 <template>
-  <div class="home" :class="{ sidebarCollapsed }" :inert="creating || opening || workspaceStore.projectLoadingVisible">
-    <bg class="pageBackground" :scrollTop="backgroundScrollTop" :paused="settingsVisible" />
+  <div class="home" :class="{ sidebarCollapsed, studioHome: !publicWeb }" :inert="creating || opening || workspaceStore.projectLoadingVisible">
+    <bg v-if="publicWeb" class="pageBackground" :scrollTop="backgroundScrollTop" :paused="settingsVisible" />
     <homeAdvertisementCarousel class="topPromotion" :advertisements="advertisements.banners" placement="banner" :mode="advertisements.bannerMode" :interval="advertisements.bannerInterval" @activate="activateAdvertisement" />
     <aside id="homeSidebar" class="homeSidebar" aria-label="首页侧栏">
       <div class="sidebarHeader">
-        <div class="sidebarBrand">
+        <div v-if="publicWeb" class="sidebarBrand">
           <el-image class="sidebarLogo" :class="{ customLogo }" :src="brandLogo" fit="contain" :alt="brandName" />
           <span class="brandName" :title="brandName">{{ brandName }}</span>
         </div>
+        <span v-else-if="!sidebarCollapsed" class="studioLabel">工作台</span>
         <button class="sidebarToggle" type="button" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="homeSidebar" @click="sidebarCollapsed = !sidebarCollapsed">
           <icon-layout-sidebar-left-expand v-if="sidebarCollapsed" :size="18" aria-hidden="true" />
           <icon-layout-sidebar-left-collapse v-else :size="18" aria-hidden="true" />
@@ -22,12 +23,7 @@
           <icon-library-photo :size="18" aria-hidden="true" />
           <span class="sidebarText">素材库</span>
         </button>
-        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'pluginMarket' }" type="button" :aria-current="activeSection === 'pluginMarket' ? 'page' : undefined" aria-label="插件市场" title="插件市场" @click="showSection('pluginMarket')">
-          <icon-building-store :size="18" aria-hidden="true" />
-          <span class="sidebarText">插件市场</span>
-        </button>
-        <hr v-if="!publicWeb" class="sidebarDivider" />
-        <button v-if="trumanAvailable" class="sidebarItem" :class="{ active: activeSection === 'trumanMap' }" type="button" :aria-current="activeSection === 'trumanMap' ? 'page' : undefined" aria-label="白模预演 TrumanMap" title="白模预演 TrumanMap" @click="showSection('trumanMap')">
+        <button v-if="publicWeb && trumanAvailable" class="sidebarItem" :class="{ active: activeSection === 'trumanMap' }" type="button" :aria-current="activeSection === 'trumanMap' ? 'page' : undefined" aria-label="白模预演 TrumanMap" title="白模预演 TrumanMap" @click="showSection('trumanMap')">
           <icon-cube :size="18" aria-hidden="true" />
           <span class="sidebarText">白模预演</span>
         </button>
@@ -45,7 +41,13 @@
       </nav>
       <div class="sidebarFooter">
         <homeAdvertisementCarousel class="sidebarPromotion" :advertisements="advertisements.sidebar" @activate="activateAdvertisement" />
-        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openAccount="settingsDialog?.openPanel('account')" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
+        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openAccount="settingsDialog?.openPanel('account')" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true">
+          <template v-if="!publicWeb">
+            <el-dropdown-item v-if="communityAvailable" :icon="IconCompass" @click="showSection('explore')">探索</el-dropdown-item>
+            <el-dropdown-item :icon="IconBuildingStore" @click="showSection('pluginMarket')">插件市场</el-dropdown-item>
+            <el-dropdown-item v-if="trumanAvailable" :icon="IconCube" @click="showSection('trumanMap')">白模预演</el-dropdown-item>
+          </template>
+        </homeAccount>
       </div>
     </aside>
     <el-scrollbar v-show="activeSection !== 'assets'" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
@@ -86,7 +88,7 @@ import { useSceneNode } from "./pages/trumanMap/sceneNode";
 import { useTenantFeature, useTenantItems } from "@/pages/multiTenant/tenantUi";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
-import { IconHome, IconCompass, IconFolder, IconPuzzle } from "@tabler/icons-vue";
+import { IconBuildingStore, IconCube, IconHome, IconCompass, IconFolder, IconPuzzle } from "@tabler/icons-vue";
 import { findNodeModel } from "@toonflow/nodes-scaffold/nodeAi";
 import type { HomeAdvertisement, HomeAdvertisements } from "@toonflow/contracts/channel";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
@@ -143,10 +145,10 @@ watch(communityAvailable, available => {
   if (!available && activeSection.value === "explore") showSection("home");
 });
 const homeSections = computed(() => [
-  { id: "home", label: "首页", icon: IconHome },
-  { id: "projects", label: "项目", icon: IconFolder },
+  { id: "home", label: publicWeb.value ? "首页" : "创作", icon: IconHome },
+  { id: "projects", label: publicWeb.value ? "项目" : "作品", icon: IconFolder },
   ...tenantPages.value.map(page => ({ id: page.key, label: page.label, icon: page.icon ?? IconPuzzle })),
-  ...communityAvailable.value ? [{ id: "explore", label: "探索", icon: IconCompass }] : [],
+  ...publicWeb.value && communityAvailable.value ? [{ id: "explore", label: "探索", icon: IconCompass }] : [],
 ]);
 const mobileConnect = defineAsyncComponent(() => import("@/components/mobileConnect.vue"));
 const pluginMarket = defineAsyncComponent(() => import("@/components/settings/panels/pluginMarket/index.vue"));
@@ -440,6 +442,22 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
     transition: inset-inline-start var(--sidebarMotion) ease, width var(--sidebarMotion) ease;
 
     @media (prefers-reduced-motion: reduce) { transition: none; }
+  }
+
+  &.studioHome {
+    @media (min-width: 901px) {
+      &:not(.sidebarCollapsed) { --sidebarWidth: 184px; }
+      &.sidebarCollapsed .homeSidebar .sidebarHeader .sidebarToggle { opacity: 1; }
+    }
+    .homeSidebar {
+      .sidebarHeader {
+        justify-content: space-between;
+        margin-bottom: 14px;
+        .studioLabel { color: var(--el-text-color-secondary); font-size: 13px; padding-left: 6px; }
+        @media (max-width: 900px) { display: none; }
+      }
+      .sidebarItem.active { color: light-dark(#10695e, #8de0c8); background: rgb(42 163 140 / 13%); }
+    }
   }
 
   &.sidebarCollapsed {

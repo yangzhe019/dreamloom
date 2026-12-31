@@ -332,7 +332,7 @@ export function buildLocalCoverBundle(options: {
     placementOverride?: CoverTextPlacement;
   }[] = [
     {
-      badge: "故事感最强",
+      badge: "暖白故事",
       style: "warm_story",
       headline: cleanTitle,
       subline: "",
@@ -341,18 +341,18 @@ export function buildLocalCoverBundle(options: {
         : "构图关系完整，最容易传达这一段的情感与故事",
     },
     {
-      badge: "视觉效果最好",
+      badge: "电影金",
       style: "cinema_gold",
       headline: cleanTitle,
       subline: "",
       reason: "画面最清晰通透、色彩层次突出，缩小到信息流依然抓眼",
     },
     {
-      badge: "最有悬念",
+      badge: hookLine === cleanTitle ? "无字画面" : "故事对白",
       style: "minimal_white",
-      headline: hookLine,
+      headline: hookLine === cleanTitle ? "" : hookLine,
       subline: hookLine === cleanTitle ? "" : cleanTitle,
-      reason: "保留故事悬念不剧透结局，用简短问题激发点开欲",
+      reason: hookLine === cleanTitle ? "保留画面原色，不叠加文字" : "用一句对白引出故事",
       placementOverride: "upper_left",
     },
   ];
@@ -406,37 +406,16 @@ export function buildVisionCoverPrompts(options: {
   isPreview: boolean;
 }): { systemPrompt: string; userPrompt: string } {
   const systemPrompt = [
-    "你是资深短视频视觉策划与封面设计师。你将收到 1 张包含 6 个候选帧（标号 #1～#6）的拼图，需要从中挑选 3 个明确方向的高点击封面方案，并写出可直接发布的标题与简介：",
-    "固定输出这 3 个方向（badge 必须严格使用下方三个名称）：",
-    "1. 「故事感最强」：优先选能传达人物关系、眼神交流、情绪张力或关键互动（如两角色隔栏对望、相逢靠近）的帧；",
-    "2. 「视觉效果最好」：选构图最美、光影通透、主角清晰抓眼的帧；",
-    "3. 「最有悬念」：选能引发好奇心但不剧透结局的帧，可配一句简短的情绪问题（如「妈妈，你在哪儿？」），不改变原作品名。",
-    "挑帧底线：绝不选暗场遮挡、闭眼、模糊或疑似肢体畸变的帧；主角在画面偏上或居中时文字放 bottom，主角偏下或留白在上方时放 top 或 upper_left。",
-    options.isPreview ? "这是部分片段预览。只描述拼图可见内容，标题标注片段，不得宣传为完整短片或写出结局。" : "不要透露结局。",
-    "严格仅输出纯 JSON：",
-    `{
-  "options": [
-    {
-      "badge": "故事感最强",
-      "frameIndex": 2,
-      "headline": "封面主大字（10字内）",
-      "subline": "可选短副标题（12字内，可空）",
-      "placement": "top|bottom|upper_left",
-      "style": "warm_story|cinema_gold|minimal_white",
-      "reason": "一句说明为什么这帧最有故事感/视觉冲击/悬念"
-    }
-  ],
-  "publishTitle": "适合抖音/小红书的发布标题（25字内）",
-  "publishDescription": "吸引互动的发布简介（60字内）",
-  "hashtags": ["标签1", "标签2", "标签3", "标签4"]
-}`,
+    "为短片挑三张封面，依次突出人物互动、构图光影、故事悬念。尽量用不同帧，避开遮挡、闭眼、模糊和畸变。文字放在留白处，别挡主体。",
+    options.isPreview ? "仅描述拼图可见内容，发布标题标注片段，不得声称完整或透露结局。" : "忠实于作品，不剧透。",
+    "只输出 JSON。options 含三项，标题限 10 字，副标题可省略。发布标题限 25 字，简介限 60 字。",
+    '{"options":[{"frameIndex":1,"headline":"标题","subline":"","placement":"top|bottom|upper_left","style":"warm_story|cinema_gold|minimal_white"}],"publishTitle":"","publishDescription":"","hashtags":["话题"]}',
   ].join("\n");
-
+  const context = options.summary.trim() || options.source.trim();
   const userPrompt = [
-    `作品名称：${options.title}`,
-    options.summary ? `故事梗概：${options.summary}` : "",
-    options.source ? `创作原稿：${options.source.slice(0, 260)}` : "",
-    `候选帧总数：${options.candidateCount} 张（见 {{ref 1}} 拼图上的 #1～#${options.candidateCount} 标号）`,
+    `作品《${options.title}》`,
+    context !== options.title && !options.isPreview ? context.slice(0, 260) : "",
+    `从 {{ref 1}} 中按编号 1 到 ${options.candidateCount} 选帧。`,
   ].filter(Boolean).join("\n");
 
   return { systemPrompt, userPrompt };
@@ -470,14 +449,14 @@ export function parseVisionCoverBundle(
         : "cinema_gold";
       options.push({
         id: `vision-cover-${i + 1}`,
-        badge: typeof o.badge === "string" && o.badge.trim() ? o.badge.trim().slice(0, 14) : `推荐方案 ${i + 1}`,
+        badge: ["人物", "光影", "悬念"][options.length]!,
         frameIndex: frame.index,
         framePath: frame.path,
         headline: typeof o.headline === "string" && o.headline.trim() ? o.headline.trim().slice(0, 16) : fallback.options[0]?.headline || "织梦短片",
         subline: typeof o.subline === "string" ? o.subline.trim().slice(0, 18) : "",
         placement,
         style,
-        reason: typeof o.reason === "string" && o.reason.trim() ? o.reason.trim() : "AI 视觉推荐的高张力画面",
+        reason: `第 ${frame.shotNumber} 段 · ${frame.timestampSec.toFixed(1)} 秒`,
       });
     }
     if (!options.length) return fallback;

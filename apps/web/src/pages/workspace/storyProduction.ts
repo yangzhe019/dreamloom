@@ -2,109 +2,11 @@ import type { NodeMediaModel, NodeVideoRequest } from "@toonflow/nodes-scaffold/
 import { getVideoRatios } from "@toonflow/providers";
 import type { ExportResolutionPreset } from "./dramaEngine";
 import { adoptedVideoVersion, hasShotContent, seconds, type ShotVideoSpec, type ShotVideoVersion, type StoryAsset, type StoryAssetKind, type StoryProductionConfig, type StoryShot, type StoryVisualBible } from "./localStory";
+import { STORY_STYLE_PRESETS } from "./storyStyles";
+export { STORY_STYLE_PRESETS, inferStoryStyleId, stylePromptForId, type StylePreset } from "./storyStyles";
 
 export function isLikelyVisionModel(model: { modelId: string }) {
   return /vl|vision|gemini|gpt-4|gpt-5|gpt-6|claude|omni|doubao-seed-2-0-lite-260428/i.test(model.modelId);
-}
-
-export type StylePreset = {
-  id: string;
-  label: string;
-  shortLabel: string;
-  prompt: string;
-  visualBible?: StoryVisualBible;
-};
-
-export const STORY_STYLE_PRESETS: readonly StylePreset[] = [
-  {
-    id: "cinematic_warm",
-    label: "电影写实 · 暖调烟火",
-    shortLabel: "暖调写实",
-    prompt: "电影级真人写实摄影，自然暖调光影，真实光学景深与细腻肌理",
-    visualBible: {
-      palette: "暖琥珀高光与柔和大地中性色",
-      lighting: "自然侧逆光、真实窗光与温暖环境反射",
-      texture: "真实皮肤与织物肌理、轻微空气尘埃感",
-      cameraStyle: "35mm 电影镜头、浅景深、平稳推进",
-      moodArc: "生活日常 → 情绪升温 → 暖调余韵",
-    },
-  },
-  {
-    id: "cinematic_cool",
-    label: "电影写实 · 都市清冷",
-    shortLabel: "清冷电影",
-    prompt: "高质感电影级冷蓝调写实画面，克制光影对比，柔和暗部层次与电影景深",
-    visualBible: {
-      palette: "深青蓝暗部与微弱暖黄点光源对比",
-      lighting: "雨夜霓虹反射、柔和顶光与明暗轮廓光",
-      texture: "潮湿反光表面、细腻服饰纹理与冷色调层次",
-      cameraStyle: "中长焦电影构图、克制固定机位与慢移跟拍",
-      moodArc: "清冷悬疑 → 节奏收紧 → 光源破局",
-    },
-  },
-  {
-    id: "anime_2d",
-    label: "精致国漫 · 厚涂动画",
-    shortLabel: "精致国漫",
-    prompt: "高品质 2D 国漫电影级厚涂质感，通透光影，鲜明角色轮廓与细腻色彩层次",
-    visualBible: {
-      palette: "通透高质感电影配色，主角色色彩鲜明不淹没于背景",
-      lighting: "丁达尔体积光、干净边缘高光与通透暗部",
-      texture: "手绘厚涂笔触、精致发丝与衣袂动态",
-      cameraStyle: "戏剧性透视构图、灵动跟拍与精准特写",
-      moodArc: "明朗入画 → 冲突张力 → 情绪绽放",
-    },
-  },
-  {
-    id: "pixar_3d",
-    label: "治愈 3D · 动画电影",
-    shortLabel: "3D 动画",
-    prompt: "精致 3D 动画电影质感，柔和体积光与微距材质细节，温暖灵动的角色表现",
-    visualBible: {
-      palette: "低饱和暮蓝环境衬托温暖明黄与鲜亮主角点缀色",
-      lighting: "柔和体积光、水面微光反射与温暖轮廓背光",
-      texture: "精致绒毛、编织针织纹理与清透湿润水珠",
-      cameraStyle: "低机位贴近主角视线、浅景深与温和缓推",
-      moodArc: "安静微凉 → 紧张波折 → 暖光治愈",
-    },
-  },
-  {
-    id: "retro_film",
-    label: "复古胶片 · 怀旧纪实",
-    shortLabel: "复古胶片",
-    prompt: "90 年代复古 35mm 胶片质感，细腻颗粒、温润高光与怀旧电影色调",
-    visualBible: {
-      palette: "温润米黄、复古青绿与柔和褪色红",
-      lighting: "斜射日落余晖与柔和漫反射",
-      texture: "35mm 细腻胶片颗粒、柔和晕光与自然做旧质感",
-      cameraStyle: "手持轻微呼吸感、纪实中景与留白构图",
-      moodArc: "怀旧开篇 → 细节触动 → 温柔定格",
-    },
-  },
-  { id: "custom", label: "自定义风格", shortLabel: "自定义", prompt: "" },
-];
-
-/** 根据故事原稿关键词自动匹配最贴合的画风，避免动画/治愈故事默认落入真人写实。 */
-export function inferStoryStyleId(source: string): string {
-  const text = source.trim();
-  if (!text) return "cinematic_warm";
-  if (/(小黄鸭|小鸭|鸭子|小猫|小狗|小狐狸|兔子|熊猫|小熊|皮克斯|3D|绒毛|毛绒|童话|绘本|玩具|机器人|动画电影|萌宠|卡通)/i.test(text)) {
-    return "pixar_3d";
-  }
-  if (/(国漫|动漫|二次元|仙侠|修仙|武侠|剑客|机甲|魔法|少年漫|奇幻大陆|御剑|厚涂)/i.test(text)) {
-    return "anime_2d";
-  }
-  if (/(雨夜|悬疑|侦探|怀表|犯罪|霓虹|赛博|黑客|末日|太空|科幻|清冷|都市职场|冷蓝)/i.test(text)) {
-    return "cinematic_cool";
-  }
-  if (/(90年代|80年代|复古|胶片|怀旧|老街|旧时光|童年记忆|纪录片|老照片)/i.test(text)) {
-    return "retro_film";
-  }
-  return "cinematic_warm";
-}
-
-export function stylePromptForId(styleId: string): string {
-  return STORY_STYLE_PRESETS.find(item => item.id === styleId)?.prompt || STORY_STYLE_PRESETS[0]!.prompt;
 }
 
 /** 根据故事画风与内容智能选择默认成片包装情绪（片头 / 字幕 / BGM），减少导出配置门槛。 */
@@ -312,12 +214,12 @@ const BANNED_CAMERA_BRANDS = [
 ] as const;
 
 const CAMERA_MOVE_FAMILIES: readonly { label: string; pattern: RegExp }[] = [
-  { label: "推拉", pattern: /(缓推|推进|推镜|拉远|拉镜|zoom\s*in|zoom\s*out|push[- ]?in|pull[- ]?back)/i },
+  { label: "推拉", pattern: /(缓推|镜头(?:缓慢|快速)?推进|(?:^|[，,。\s])(?:慢速|缓慢|快速)?推进(?=$|[，,。\s])|推镜|拉远|拉镜|zoom\s*in|zoom\s*out|push[- ]?in|pull[- ]?back)/i },
   { label: "横移摇镜", pattern: /(横移|摇镜|左摇|右摇|pan\s+left|pan\s+right|lateral\s+tracking)/i },
   { label: "环绕旋转", pattern: /(环绕|绕拍|旋转运镜|360度|orbit)/i },
   { label: "升降俯仰", pattern: /(升镜|降镜|升降|俯冲|拉升|crane|tilt\s+up|tilt\s+down)/i },
   { label: "甩镜", pattern: /(甩镜|whip\s*pan)/i },
-  { label: "固定机位", pattern: /(固定机位|固定镜头|静止机位|locked[- ]?off)/i },
+  { label: "固定机位", pattern: /(固定机位|固定镜头|镜头固定|机位固定|静止机位|locked[- ]?off)/i },
 ];
 
 export type ShotRenderabilityReport = {
@@ -411,15 +313,63 @@ export function inspectShotRenderability(
   return { bannedTerms, conflictingMoves, dialogueTooLong, estimatedSpeechSeconds, warnings };
 }
 
+// 旧草稿会把开头和上一段的原文拷进备注。仅识别整条自动文案，保留作者写的衔接要求及原文件。
+function shotContinuity(shot: StoryShot) {
+  const note = shot.continuityNote?.trim() || "";
+  if (/^延续开场「.{1,40}」的主角外观与环境，承接上段情绪变化$/s.test(note)) return "";
+  const old = /^(?:上段已发生「.{1,80}」，只表现新的变化|开头两秒直接呈现主体与动作)。(保留动作的落点，给下一段留出衔接|按原文呈现结果，让观众看清最后的画面，停一拍收尾)(?:。延续开场「.{1,60}」中的主体外观与道具)?$/s.exec(note);
+  if (old) return old[1]!.startsWith("按原文") ? "最后的画面停一拍" : "";
+  return note;
+}
+
+// ACT: 仅从相邻同场的明确称谓中消解代词。多人歧义、换场、引用素材和手写备注交给作者。
+function contextualVisual(text: string, shot: StoryShot, timeline: readonly StoryShot[]) {
+  const cut = /转场|切至|切换到|另一边|与此同时|回忆中|次日|翌日|第二天|多年后|换装/;
+  if (!text || cut.test(text) || /[「“"@]/.test(text)) return text;
+  const index = timeline.findIndex(item => item.id === shot.id);
+  const recent: string[] = [];
+  for (let i = index - 1; i >= 0 && i >= index - 4; i--) {
+    const previous = timeline[i]!;
+    if (previous.scene !== shot.scene || previous.promptOverride || previous.visual.includes("@")) break;
+    recent.push(previous.visual.replace(/“[^”]*”|「[^」]*」|"[^"]*"/g, ""));
+    if (cut.test(previous.visual)) break;
+  }
+  if (!recent.length) return text;
+  const context = recent.join("\n");
+  const cast = /(?:(?:穿着?|戴着?|系着?|披着?)?(?:深|浅)?[红橙黄绿青蓝紫粉白黑灰棕]色?(?:围巾|斗篷|帽子|外套|雨衣|裙子?|大衣|披风|衣服?)的?)?(小?(?:女孩|姑娘|女生|男孩|男生|机器人|黄鸭|白鸭|鸭子|白兔|兔子|橘猫|花猫|黑猫|白猫|猫咪|狗狗|狐狸|熊猫|猫|狗|鸭|兔|熊|鹿)|妈妈|奶奶|姐姐|妹妹|爸爸|爷爷|哥哥|弟弟)/g;
+  const pronoun = /(?<!其)[她他它](?!们)/.exec(text)?.[0];
+  if (pronoun) {
+    const matchesPronoun = (match: RegExpMatchArray) => {
+      const role = match[1]!;
+      const gender = /女孩|姑娘|女生|妈妈|奶奶|姐姐|妹妹/.test(role) ? "她"
+        : /男孩|男生|爸爸|爷爷|哥哥|弟弟/.test(role) ? "他" : "它";
+      return gender === pronoun;
+    };
+    const names = new Set([...context.matchAll(cast)].filter(matchesPronoun).map(match => match[0]));
+    const [name] = names;
+    if (names.size === 1 && name && ![...text.matchAll(cast)].some(matchesPronoun)) {
+      text = text.replace(/(?<!其)[她他它](?!们)/, name);
+    }
+  }
+  return text.replace(/(把|将|接过|拿起|放下|举起|捡起|握紧)(纸飞机|画册|信封|雨伞|围巾|书包|气球|风筝|帽子|水壶|提灯)/g,
+    (original, verb: string, prop: string) => {
+      const colors = new Set(context.match(new RegExp(`(?:深|浅)?[红橙黄绿青蓝紫粉白黑灰棕]色?的?${prop}`, "g")));
+      return colors.size === 1 ? verb + [...colors][0] : original;
+    });
+}
+
 /** 构造真正提交给视频模型的提示词：融合全局画风、角色/场景锚点、`图N` 参考职责映射、景别运镜与零对白约束。 */
 export function buildShotVideoPrompt(
   shot: StoryShot,
   projectAssets: readonly StoryAsset[],
   config: StoryProductionConfig,
+  timeline: readonly StoryShot[] = [],
 ): string {
   const refs = getShotReferences(shot, projectAssets);
   const byName = new Map(refs.filter(r => r.assetId).map(r => [r.name, r]));
-  const rawBaseText = (shot.promptOverride?.trim() || shot.visual.trim());
+  const note = shotContinuity(shot);
+  const inferContext = !refs.length && !shot.startFrame && !shot.endFrame && (!note || note === "最后的画面停一拍");
+  const rawBaseText = shot.promptOverride?.trim() || (inferContext ? contextualVisual(shot.visual.trim(), shot, timeline) : shot.visual.trim());
   const baseText = shot.promptOverride?.trim() ? rawBaseText : (sanitizeVideoPromptText(rawBaseText) || rawBaseText);
 
   const numbered = !shot.startFrame && !shot.endFrame;
@@ -428,64 +378,42 @@ export function buildShotVideoPrompt(
     return numbered && ref?.image ? `${name}（参考图${ref.slot}）` : name;
   });
 
-  const lines: string[] = [];
-  if (config.stylePrompt.trim()) lines.push(`画风要求：${config.stylePrompt.trim()}`);
-  const bibleLine = formatVisualBibleCompact(resolveVisualBible(config));
-  if (bibleLine && !shot.promptOverride?.trim()) lines.push(`全片视觉统一：${bibleLine}`);
-  if (resolvedBody) lines.push(resolvedBody);
+  // 精修框里展示的是完整提示词，编辑后原样使用，防止每次纠偏再叠一遍画风、对白和参考图。
+  if (shot.promptOverride?.trim()) return resolvedBody;
 
-  if (shot.startFrame && !shot.promptOverride?.trim()) {
-    lines.push("从给定的开场画面直接开始动作，保持主体朝向、持物位置与光线，不重复入场。");
+  const lines = [resolvedBody];
+  const style = config.stylePrompt.trim();
+  if (style && !resolvedBody.includes(style)) lines.push(style);
+  const camera = [shot.shotSize, shot.cameraMove].filter(Boolean).join("，");
+  // 预设画风已含光影和材质。只补作者设定，显式运镜优先于通用镜头建议。
+  if (config.visualBible) {
+    const bible = formatVisualBibleCompact({ ...config.visualBible, cameraStyle: shot.cameraMove?.trim() ? undefined : config.visualBible.cameraStyle });
+    if (bible) lines.push(bible);
   }
+  const composition = config.ratio === "9:16" ? "竖构图，主体和动作留在安全区"
+    : config.ratio === "16:9" ? "横构图，运动前方留白" : "方构图，突出主体";
+  lines.push([composition, camera].filter(Boolean).join("，"));
+  if (shot.startFrame) lines.push("承接首帧朝向、持物和光线，直接动作，不重复入场。");
+  if (shot.endFrame) lines.push("自然过渡至尾帧构图。");
 
-  const cameraHints = [shot.shotSize?.trim(), shot.cameraMove?.trim()].filter(Boolean).join("，");
-  if (cameraHints) lines.push(`镜头语言（单镜只执行一个平稳主运镜）：${cameraHints}`);
+  const anchors = refs.map(ref => {
+    const image = numbered && ref.image ? `图${ref.slot}` : "";
+    const kind = ref.kind === "illustration" ? "构图" : ASSET_KIND_LABELS[ref.kind];
+    const traits = ref.lockedTraits?.trim();
+    const description = ref.description?.trim();
+    const details = description && traits && description.includes(traits)
+      ? [description] : [traits, description && !traits?.includes(description) && description].filter(Boolean);
+    if (!image && !details.length) return "";
+    const name = ref.assetId ? ref.name : "";
+    return [image + kind + name, ...details].join("，");
+  }).filter(Boolean);
+  if (anchors.length) lines.push(`保持一致（仅参考对应主体） ${anchors.join("；")}`);
+  if (note) lines.push(note);
 
-  if (!shot.promptOverride?.trim()) {
-    const composition = config.ratio === "9:16" ? "竖构图，关键动作和表情留在画面安全区"
-      : config.ratio === "16:9" ? "横构图，沿主体运动方向留出空间" : "方构图，突出主体与动作落点";
-    lines.push(`构图与动作：${composition}。按描述的顺序和分拍表现动作，保持外形、视线和道具位置连贯，动作收尾清晰。`);
-  }
-
-  // 结构化参考图职责映射（REFERENCE MAP）：防止多图参考时背景互相串场
-  const mappedRefs = numbered ? refs.filter(ref => ref.image && ref.slot > 0) : [];
-  if (mappedRefs.length) {
-    const mapDesc = mappedRefs.map(ref => {
-      const role = ref.kind === "character" ? "人物外观与服装参考"
-        : ref.kind === "prop" ? "关键道具形状与材质参考"
-        : ref.kind === "scene" ? "场景空间与色调参考"
-        : "构图与画面氛围参考";
-      return `图${ref.slot}=${ref.name}（${role}）`;
-    }).join("；");
-    lines.push(`参考图职责映射（仅参考标注主体与材质，忽略参考图无关背景与模糊边缘）：${mapDesc}`);
-  }
-
-  const anchorDetails = refs
-    .filter(ref => ref.assetId && (ref.description || ref.lockedTraits || ref.image))
-    .map(ref => {
-      const label = `${ASSET_KIND_LABELS[ref.kind as StoryAssetKind]}「${ref.name}」${numbered && ref.image ? `（图${ref.slot}）` : ""}`;
-      const traits = [
-        ref.lockedTraits ? `不可变特征：${ref.lockedTraits}` : "",
-        ref.description || "",
-      ].filter(Boolean).join("；");
-      return traits ? `${label}：${traits}` : label;
-    });
-  if (anchorDetails.length) lines.push(`主体与场景锁定（跨镜保持一致，禁止改变外形或遗失关键饰品）：${anchorDetails.join("；")}`);
-
-  if (shot.continuityNote?.trim()) {
-    lines.push(`剧情状态衔接：${shot.continuityNote.trim()}`);
-  }
-
-  const dialogue = shot.dialogue?.trim();
   if (config.generateAudio) {
-    if (dialogue && dialogue !== "无") {
-      lines.push(`对白/旁白：${dialogue}`);
-    } else {
-      lines.push("语音约束：本镜无人物开口台词与旁白（禁止人物无故张嘴说话），仅保留自然环境声与动作音效。");
-    }
-  }
-  if (shot.sound?.trim() && shot.sound.trim() !== "无") {
-    lines.push(`环境与音效：${shot.sound.trim()}`);
+    const dialogue = shot.dialogue?.trim();
+    lines.push(dialogue && dialogue !== "无" ? `对白/旁白：${dialogue}` : "无对白或旁白，仅环境声和动作音效。");
+    if (shot.sound?.trim() && shot.sound.trim() !== "无") lines.push(`音效：${shot.sound.trim()}`);
   }
   return lines.join("\n");
 }

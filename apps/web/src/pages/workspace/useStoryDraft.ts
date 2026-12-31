@@ -36,7 +36,6 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
   const viewMode = ref<StoryViewMode>("simple");
   const storySummary = ref("");
   const targetSeconds = ref<number | undefined>();
-  const autoExpand = ref(false);
   const lastExport = ref<StoryLastExport | undefined>();
   const projectCoverPath = ref<string>();
   const persistedQueueItems = ref<QueuedShotIntent[]>([]);
@@ -75,7 +74,6 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
       viewMode.value = info.viewMode === "storyboard" ? "storyboard" : "simple";
       storySummary.value = typeof info.summary === "string" ? info.summary : "";
       targetSeconds.value = typeof info.targetSeconds === "number" && info.targetSeconds > 0 ? info.targetSeconds : undefined;
-      autoExpand.value = info.autoExpand === true;
       lastExport.value = normalizeLastExport(info.lastExport);
       const oldCover = lastExport.value?.coverPath;
       projectCoverPath.value = normalizeProjectCover(info.projectCoverPath)
@@ -117,7 +115,6 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
         viewMode: viewMode.value,
         summary: storySummary.value || undefined,
         targetSeconds: targetSeconds.value,
-        autoExpand: autoExpand.value || undefined,
         lastExport: lastExport.value,
         projectCoverPath: projectCoverPath.value,
         queuedShots: persistedQueueItems.value.length ? persistedQueueItems.value : undefined,
@@ -245,10 +242,9 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
     viewMode.value = mode;
     saveSoon();
   }
-  function setStoryMeta(patch: { summary?: string; targetSeconds?: number; autoExpand?: boolean; lastExport?: StoryLastExport }) {
+  function setStoryMeta(patch: { summary?: string; targetSeconds?: number; lastExport?: StoryLastExport }) {
     if ("summary" in patch) storySummary.value = patch.summary ?? "";
     if ("targetSeconds" in patch) targetSeconds.value = patch.targetSeconds;
-    if ("autoExpand" in patch) autoExpand.value = !!patch.autoExpand;
     if ("lastExport" in patch) lastExport.value = normalizeLastExport(patch.lastExport);
     saveSoon();
   }
@@ -300,6 +296,8 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
         shotSize: s.shotSize,
         cameraMove: s.cameraMove,
         sound: s.sound,
+        promptOverride: s.promptOverride,
+        continuityNote: s.continuityNote,
         userEdited: s.userEdited ? true : undefined,
       })),
     };
@@ -313,32 +311,15 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
     const currentById = new Map(shots.value.map(s => [s.id, s]));
     const restored: StoryShot[] = rev.shots.map((snap, idx) => {
       const existing = currentById.get(snap.id);
-      if (existing) {
-        return {
-          ...existing,
-          shotNumber: idx + 1,
-          visual: snap.visual,
-          dialogue: snap.dialogue,
-          durationSeconds: snap.durationSeconds,
-          shotSize: snap.shotSize,
-          cameraMove: snap.cameraMove,
-          sound: snap.sound,
-          userEdited: snap.userEdited,
-          promptOverride: undefined,
-        };
-      }
       return {
-        id: snap.id,
-        shotNumber: idx + 1,
-        visual: snap.visual,
-        dialogue: snap.dialogue,
-        durationSeconds: snap.durationSeconds,
-        shotSize: snap.shotSize,
-        cameraMove: snap.cameraMove,
-        sound: snap.sound,
         scene: "",
         segment: "",
-        userEdited: snap.userEdited,
+        ...existing,
+        ...snap,
+        shotNumber: existing?.shotNumber || idx + 1,
+        // 早期版本没有保存精修字段。仅当画面未变时沿用现有文字。
+        promptOverride: snap.promptOverride ?? (existing?.visual === snap.visual ? existing.promptOverride : undefined),
+        continuityNote: snap.continuityNote ?? (existing?.visual === snap.visual ? existing.continuityNote : undefined),
       };
     });
     storySummary.value = rev.summary ?? "";
@@ -365,7 +346,7 @@ export function useStoryDraft(directory: string, saveNode?: SaveStoryNode) {
     saveSoon();
   }
   return {
-    files, source, episodeNumber, viewMode, storySummary, targetSeconds, autoExpand, lastExport, projectCoverPath, saveProjectCover,
+    files, source, episodeNumber, viewMode, storySummary, targetSeconds, lastExport, projectCoverPath, saveProjectCover,
     persistedQueueItems, setPersistedQueueItems, storyRevisions, saveStoryRevision, restoreStoryRevision,
     shots, assets, production, selected, current, activeIndex, dirty, loadError, saveError,
     load, downloadDraft, flushSave, cancelSave, finishEdit, select, replace, update, updateShot, patchShotSystem,

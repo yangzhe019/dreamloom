@@ -1,116 +1,75 @@
 <template>
   <section class="storyComposer" aria-label="故事创作">
     <header class="storyHeader">
-      <div class="headerText">
-        <h1>今天，想拍个什么故事？</h1>
-        <p>{{ subtitle || "写下一句话，先免费预演。也可以导入自己的视频，直接剪成短片。" }}</p>
-      </div>
-      <svg viewBox="0 0 380 136" class="nightFlight" aria-hidden="true">
-        <circle cx="260" cy="104" r="88" fill="#f8dfa5" opacity=".12"/>
-        <circle cx="260" cy="104" r="65" fill="#ffe1a0"/>
-        <path d="M0 136Q96 68 194 106T380 65V136" fill="#6fa9a5"/>
-        <path d="M22 136Q130 90 242 119Q306 78 380 93V136" fill="#377677"/>
-        <path d="M105 136Q274 123 380 108V136" fill="#185058"/>
-        <path d="M2 112C56 34 155 100 146 66S74 73 140 86Q173 93 213 54" fill="none" stroke="#fff4d9" stroke-width="1.5" stroke-dasharray="5 6"/>
-        <path d="M184 43 255 12 212 61 210 48Z" fill="#fffcf7"/>
-        <path d="m210 48 45-36-36 40-7 9Z" fill="#a2c4be"/>
-        <path d="M219 52 255 12 242 68Z" fill="#fffcf7"/>
-        <path d="m78 22 2 6 6 2-6 2-2 6-2-6-6-2 6-2Zm246 8 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#ffe8ad"/>
-      </svg>
+      <h1>想拍什么故事？</h1>
+      <p>{{ subtitle || "写下一句话，先在本机预演。" }}</p>
     </header>
     <div class="paper">
-      <textarea ref="editor" v-model="source" aria-label="我的故事" placeholder="写下你的故事，或把剧本粘贴到这里…" :disabled="disabled || importing"
-        @keydown.ctrl.enter.prevent="start()" @keydown.meta.enter.prevent="start()" />
-      <div v-if="summary" class="importSummary" role="status">
-        <strong>按原稿导入</strong>
-        <span>{{ summary }}</span>
-      </div>
-      <!-- 零门槛 3 项一步定调：默认智能选画风，新手不用懂分镜与参数 -->
-      <div class="quickSetup" aria-label="快捷创作设置">
-        <div class="setupGroup">
-          <span class="groupLabel">画风</span>
-          <button
-            v-for="item in styleChoices"
-            :key="item.id"
-            type="button"
-            class="chipBtn"
-            :class="{ active: chosenStyle === item.id }"
-            :disabled="disabled || importing"
-            @click="chosenStyle = item.id"
-          >{{ item.label }}</button>
-        </div>
-        <div class="setupGroup">
-          <span class="groupLabel">画幅</span>
-          <button
-            v-for="item in ratioChoices"
-            :key="item.value"
-            type="button"
-            class="chipBtn"
-            :class="{ active: chosenRatio === item.value }"
-            :disabled="disabled || importing"
-            @click="chosenRatio = item.value"
-          >{{ item.label }}</button>
-        </div>
-        <div v-if="!summary" class="setupGroup">
-          <span class="groupLabel">时长</span>
-          <button
-            v-for="item in durationChoices"
-            :key="item.value"
-            type="button"
-            class="chipBtn"
-            :class="{ active: chosenDuration === item.value }"
-            :disabled="disabled || importing"
-            @click="chosenDuration = item.value"
-          >{{ !item.value && recommendedDurationLabel ? recommendedDurationLabel : item.label }}</button>
-        </div>
-      </div>
-      <div v-if="!summary && (chosenDuration || inferredSeconds || 0) >= 60" class="durationTip">
-        <template v-if="smartDuration && smartDuration.seconds <= 25">
-          这句话更适合拍成 {{ smartDuration.seconds }} 秒紧凑短片（60 秒容易拖长重复）；也可以继续按 60 秒展开，先试拍 1 段满意后再继续。
-        </template>
-        <template v-else>
-          60 秒短片可能需要拍摄多段画面。第一次可以先拍一段，满意后再继续。
-        </template>
+      <textarea ref="editor" v-model="source" aria-label="我的故事" placeholder="例如，一只小狐狸想把湖里的月亮捞回家……"
+        :disabled="disabled || importing" @keydown.ctrl.enter.prevent="start" @keydown.meta.enter.prevent="start" />
+      <div v-if="summary" class="note" role="status">按原稿导入 · {{ summary }}</div>
+      <div v-else-if="(chosenDuration || inferredSeconds || 0) >= 60" class="note">
+        {{ smartDuration && smartDuration.seconds <= 25 ? `这段故事用 ${smartDuration.seconds} 秒就能讲完，长片可先试拍一段。` : "长片可先试拍一段，满意后再继续。" }}
       </div>
       <div class="actions">
-        <input ref="filePicker" hidden type="file" accept=".txt,.md,.markdown" @change="importStory" />
-        <button type="button" :disabled="disabled || importing" title="导入 TXT 或 Markdown" @click="filePicker?.click()"><icon-file-import :size="17" />导入文本</button>
-        <button type="button" @click="exampleVisible = true"><icon-book :size="17" />看示例</button>
-        <button v-if="!source.trim()" type="button" :disabled="disabled || importing" @click="source = duckStory">小黄鸭回家了 · 30 秒</button>
-        <button v-if="canExpand" type="button" class="localStart" :disabled="disabled || importing" @click="start()">免费起稿</button>
-        <button type="button" class="start" :disabled="!source.trim() || disabled || importing" @click="start(canExpand)">
-          {{ loading ? '正在准备方案' : canExpand ? 'AI 帮我创作' : '帮我创作' }}<icon-arrow-right :size="18" />
+        <div class="choices">
+          <label>
+            {{ styleChoices.find(item => item.id === chosenStyle)?.label }}<icon-chevron-down :size="14" />
+            <select v-model="chosenStyle" aria-label="画风" :disabled="disabled || importing">
+              <option v-for="item in styleChoices" :key="item.id" :value="item.id">{{ item.label }}</option>
+            </select>
+          </label>
+          <label>
+            {{ ratioChoices.find(item => item.value === chosenRatio)?.label }}<icon-chevron-down :size="14" />
+            <select v-model="chosenRatio" aria-label="画幅" :disabled="disabled || importing">
+              <option v-for="item in ratioChoices" :key="item.value" :value="item.value">{{ item.label }} {{ item.value }}</option>
+            </select>
+          </label>
+          <label v-if="!summary">
+            {{ chosenDuration ? chosenDuration + ' 秒' : recommendedDurationLabel }}<icon-chevron-down :size="14" />
+            <select v-model="chosenDuration" aria-label="时长" :disabled="disabled || importing">
+              <option v-for="item in durationChoices" :key="item" :value="item">{{ item ? item + ' 秒' : recommendedDurationLabel }}</option>
+            </select>
+          </label>
+        </div>
+        <button type="button" class="start" :disabled="!source.trim() || disabled || importing" @click="start">
+          {{ loading ? "正在起稿" : "创建草稿" }}<icon-arrow-right :size="17" />
         </button>
       </div>
     </div>
-    <div class="storyFooter">
-      <span><icon-device-floppy :size="15" />{{ cloudStorage ? "保存到已配置的云端工作区" : "本地保存" }} · {{ canExpand ? "本地起稿无需 Key，AI 扩写使用你的编剧模型额度" : "起稿、预演和导出无需 Key" }}</span>
-      <span>
-        <button v-if="secondary" type="button" :disabled="disabled || importing" @click="emit('secondary')">{{ secondary }}</button>
-        <button type="button" :disabled="disabled || importing" @click="emit('configure')">{{ hasMedia ? "管理模型 Key" : "绑定模型 Key" }}<icon-chevron-right :size="15" /></button>
-      </span>
-    </div>
+    <footer class="storyFooter">
+      <input ref="filePicker" hidden type="file" accept=".txt,.md,.markdown" @change="importStory" />
+      <button type="button" :disabled="disabled || importing" title="导入 TXT 或 Markdown" @click="filePicker?.click()"><icon-file-import :size="16" />导入文本</button>
+      <button type="button" :disabled="disabled || importing" @click="exampleVisible = true"><icon-book :size="16" />看示例</button>
+      <button v-if="secondary" type="button" :disabled="disabled || importing" @click="emit('secondary')">{{ secondary }}</button>
+      <span v-if="cloudStorage">保存到云端工作区</span>
+      <button type="button" class="configure" :disabled="disabled || importing" @click="emit('configure')">模型设置<icon-chevron-right :size="14" /></button>
+    </footer>
     <div v-if="error" class="saveError" role="alert">
       {{ error }}
       <el-button link type="primary" @click="chooseParent">换个目录保存</el-button>
       <workspacePicker ref="parentPicker" hideTrigger />
     </div>
-    <el-dialog v-model="exampleVisible" title="示例 · 回信" width="min(480px, 92vw)" appendToBody>
-      <p v-for="(line, index) in example" :key="index" class="sampleLine"><b>0{{ index + 1 }}</b>{{ line }}</p>
+    <el-dialog v-model="exampleVisible" title="故事示例" width="min(490px, 92vw)" appendToBody>
+      <el-radio-group v-model="duckExample" size="small">
+        <el-radio-button :value="false">回信 · 短故事</el-radio-button>
+        <el-radio-button :value="true">小黄鸭回家了 · 分镜稿</el-radio-button>
+      </el-radio-group>
+      <div class="sampleText">{{ sample }}</div>
       <template #footer>
-        <el-button @click="exampleVisible = false">回到我的故事</el-button>
-        <el-button v-if="!source.trim()" type="primary" @click="source = example.join('\n'); exampleVisible = false">用示例练习</el-button>
+        <el-button @click="exampleVisible = false">返回</el-button>
+        <el-button v-if="!source.trim()" type="primary" @click="source = sample; exampleVisible = false">使用这个示例</el-button>
       </template>
     </el-dialog>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
-import { hasShotContent, hasShotMarkers, isPlainStoryIdea, parseStoryIdea, parseStoryInput, recommendStoryDuration, seconds, type StoryProductionConfig, type StoryStartOptions } from "@/pages/workspace/localStory";
+import { computed, ref } from "vue";
+import { hasShotContent, hasShotMarkers, parseStoryIdea, parseStoryInput, recommendStoryDuration, seconds, type StoryProductionConfig, type StoryStartOptions } from "@/pages/workspace/localStory";
+import { STORY_STYLE_PRESETS } from "@/pages/workspace/storyStyles";
 import { ElMessage } from "element-plus";
-import { IconArrowRight, IconBook, IconChevronRight, IconDeviceFloppy, IconFileImport } from "@tabler/icons-vue";
+import { IconArrowRight, IconBook, IconChevronDown, IconChevronRight, IconFileImport } from "@tabler/icons-vue";
 import { cloudStorage } from "@/stores/multiTenant";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 
@@ -118,38 +77,15 @@ const props = defineProps<{ disabled: boolean; loading: boolean; error: string; 
 const emit = defineEmits<{ start: [options?: StoryStartOptions]; secondary: []; configure: [] }>();
 const source = defineModel<string>({ required: true });
 
-const hasWriter = ref(false);
-const hasMedia = ref(false);
-const writer = useNodeAi({ onModelsChanged: checkWriter });
-async function checkWriter() {
-  const [text, media] = await Promise.all([writer.getModels().catch(() => []), writer.getMediaModels().catch(() => [])]);
-  hasWriter.value = text.length > 0;
-  hasMedia.value = media.some(model => model.type === "video");
-}
-onMounted(checkWriter);
-const canExpand = computed(() => {
-  if (!hasWriter.value || !source.value.trim() || hasShotMarkers(source.value)) return false;
-  const parsed = parseStoryInput(source.value);
-  return parsed.shots.length <= 2 && isPlainStoryIdea(source.value, parsed);
-});
-
 const styleChoices = [
-  { id: "auto", label: "智能推荐" },
-  { id: "pixar_3d", label: "治愈 3D" },
-  { id: "cinematic_warm", label: "电影写实" },
-  { id: "anime_2d", label: "精致国漫" },
-  { id: "retro_film", label: "复古胶片" },
+  { id: "auto", label: "自动画风" },
+  ...STORY_STYLE_PRESETS.filter(item => item.prompt).map(item => ({ id: item.id, label: item.shortLabel })),
 ] as const;
 const ratioChoices: readonly { value: StoryProductionConfig["ratio"]; label: string }[] = [
   { value: "9:16", label: "竖屏" },
   { value: "16:9", label: "横屏" },
 ];
-const durationChoices = [
-  { value: 0, label: "智能" },
-  { value: 15, label: "15秒" },
-  { value: 30, label: "30秒" },
-  { value: 60, label: "60秒" },
-] as const;
+const durationChoices = [0, 5, 10, 15, 30, 60];
 
 const chosenStyle = ref<string>("auto");
 const chosenRatio = ref<StoryProductionConfig["ratio"]>("9:16");
@@ -157,9 +93,8 @@ const chosenDuration = ref<number>(0);
 const inferredSeconds = computed(() => parseStoryIdea(source.value).targetSeconds);
 const smartDuration = computed(() => source.value.trim() && !hasShotMarkers(source.value) ? recommendStoryDuration(source.value) : undefined);
 const recommendedDurationLabel = computed(() => {
-  if (inferredSeconds.value) return `智能 · ${inferredSeconds.value}秒`;
-  if (smartDuration.value) return `智能 · 推荐${smartDuration.value.seconds}秒`;
-  return "";
+  const duration = inferredSeconds.value || smartDuration.value?.seconds;
+  return duration ? `自动 · ${duration} 秒` : "自动时长";
 });
 const summary = computed(() => {
   if (!hasShotMarkers(source.value)) return "";
@@ -220,24 +155,22 @@ const duckStory = `片名：小黄鸭回家了
 运镜：缓推至鸭嘴，接住雨滴后停一拍
 音效：雨滴轻响，满足的短叫`;
 const exampleVisible = ref(false);
+const duckExample = ref(false);
+const sample = computed(() => duckExample.value ? duckStory : example.join("\n"));
 const filePicker = ref<HTMLInputElement>();
 const parentPicker = ref<InstanceType<typeof workspacePicker>>();
 const importing = ref(false);
-const requestedExpansion = ref(false);
 function buildStartOptions(parent?: string): StoryStartOptions {
   return {
     parent,
-    autoExpand: requestedExpansion.value && canExpand.value,
     styleId: chosenStyle.value,
     ratio: chosenRatio.value,
     targetSeconds: chosenDuration.value > 0 ? chosenDuration.value : undefined,
   };
 }
 
-function start(expand = false) {
+function start() {
   if (props.disabled || importing.value || !source.value.trim()) return;
-  // 只有明确点选 AI 扩写才会调用编剧，快捷键和普通起稿都可离线完成。
-  requestedExpansion.value = expand;
   emit("start", buildStartOptions());
 }
 
@@ -264,92 +197,126 @@ async function importStory() {
 
 <style scoped lang="scss">
 .storyComposer {
-  margin-bottom: 38px;
-  color: var(--el-text-color-primary);
-  button {
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 9px;
-    padding: 9px 12px; color: var(--el-text-color-regular); background: transparent;
-    &:hover:not(:disabled) { background: var(--el-fill-color); color: var(--el-text-color-primary); }
-    &:disabled { cursor: default; opacity: .65; }
-  }
+  --accent: light-dark(#09695f, #8de0c8);
+  margin: 0 auto 42px;
+  container-type: inline-size;
+
   .storyHeader {
-    position: relative; background: linear-gradient(105deg, #14363e, #286061 80%, #43837e);
-    padding: 34px clamp(20px, 3.5vw, 42px) 49px; color: #fffdf6;
-    border-radius: 20px 20px 0 0; overflow: hidden;
-    .headerText {
-      position: relative; z-index: 1;
-      h1 { font-size: clamp(23px, 2.5vw, 32px); line-height: 1.4; font-weight: 600; margin: 0; }
-      p { font-size: 14px; color: #d2e8e4; margin: 10px 0 0; line-height: 1.6; }
-    }
-    .nightFlight { position: absolute; right: 0; bottom: 17px; width: min(46%, 380px); }
+    padding: 0 clamp(24px, 4cqw, 44px);
+    min-height: clamp(146px, 19cqw, 184px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: #102a35 url("./moonLake.svg") right center / auto 100% no-repeat;
+    border-radius: 18px 18px 0 0;
+    color: #fff7e7;
+
+    h1 { margin: 0; font: 600 clamp(26px, 3.8cqw, 38px)/1.4 "Songti SC", "STSong", "Noto Serif SC", SimSun, serif; letter-spacing: .06em; }
+    p { margin: 9px 0 0; max-width: 56%; color: #d0e0df; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
   }
+
+  button, label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    color: inherit;
+    font: inherit;
+    border: 0;
+    gap: 6px;
+    cursor: pointer;
+    &:hover { color: var(--accent); }
+    &:focus-visible, &:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+    &:disabled { opacity: .56; cursor: default; }
+  }
+
   .paper {
-    position: relative; margin-top: -19px; padding: 18px 22px 15px;
-    background: var(--el-bg-color-overlay); border-radius: 20px;
-    border: 1px solid var(--el-border-color-light); box-shadow: 0 8px 26px #0826250b;
-    &:focus-within { border-color: #4d9990; }
+    padding: 20px 24px 17px;
+    border: 1px solid var(--el-border-color);
+    border-top: 0;
+    border-radius: 0 0 18px 18px;
+    background: var(--el-bg-color-overlay);
+    box-shadow: 0 8px 28px rgb(17 40 44 / 5%);
+
+    &:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--el-border-color)); }
     textarea {
-      display: block; box-sizing: border-box; width: 100%; padding: 2px 3px; min-height: 110px; max-height: 38vh;
-      color: inherit; font: inherit; font-size: 16px; line-height: 1.8; resize: vertical;
-      border: 0; background: transparent; outline: 0;
+      display: block;
+      width: 100%;
+      min-height: 100px;
+      max-height: 46vh;
+      resize: vertical;
+      field-sizing: content;
+      padding: 0;
+      border: 0;
+      outline: none;
+      background: none;
+      font: inherit;
+      font-size: 16px;
+      line-height: 1.85;
+      color: var(--el-text-color-primary);
       &::placeholder { color: var(--el-text-color-secondary); }
     }
-    .importSummary {
-      display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; padding: 10px 12px; margin: 8px 0;
-      border-radius: 9px; background: var(--el-fill-color-light); font-size: 13px; line-height: 1.55;
-      strong { color: var(--el-color-success); }
-    }
-    .quickSetup {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
-      margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--el-border-color-extra-light);
-      .setupGroup {
-        display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px;
-        .groupLabel { font-size: 12px; color: var(--el-text-color-secondary); margin-right: 2px; }
-        .chipBtn {
-          padding: 4px 10px; font-size: 12px; border-radius: 99px;
-          border: 1px solid var(--el-border-color-light); background: var(--el-bg-color);
-          color: var(--el-text-color-regular);
-          &:hover:not(:disabled) { border-color: #419a8d; }
-          &.active {
-            border-color: #14695e; background: #14695e;
-            color: #fff; font-weight: 600;
-          }
+    .note { font-size: 13px; margin: 8px 0; color: var(--el-text-color-regular); }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 15px;
+      border-top: 1px solid var(--el-border-color-lighter);
+      .choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-left: -8px;
+        label {
+          position: relative;
+          font-size: 13px;
+          padding: 8px;
+          border-radius: 7px;
+          &:hover { background: var(--el-fill-color-light); }
+          svg { color: var(--el-text-color-secondary); }
+          select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
         }
       }
-    }
-    .durationTip {
-      margin-top: 8px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      font-size: 12px;
-      color: var(--el-color-warning-dark-2, #b45309);
-      background: color-mix(in srgb, var(--el-color-warning) 10%, transparent);
-    }
-    .actions {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 12px;
-      .localStart, .start { margin-left: auto; }
-      .localStart + .start { margin-left: 4px; }
       .start {
-        background: #14695e; color: white; padding: 12px 22px;
-        font-weight: 600; gap: 12px; border-radius: 12px;
-        &:hover:not(:disabled) { background: #0a554d; }
+        min-height: 41px;
+        padding: 0 20px;
+        gap: 12px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        background: var(--accent);
+        color: light-dark(#fff, #0b312f);
+        &:hover:enabled { filter: brightness(1.08); }
       }
     }
   }
+
   .storyFooter {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin: 6px 4px;
-    > span, button { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--el-text-color-regular); }
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    font-size: 13px;
+    color: var(--el-text-color-regular);
+    padding: 10px 5px 0;
+    button { padding: 6px 0; }
+    .configure { margin-left: auto; }
   }
-  .saveError { color: var(--el-color-danger); font-size: 14px; }
-  @media (max-width: 760px) {
-    .storyHeader .nightFlight { right: -9%; opacity: .36; }
-    .paper {
-      padding: 12px;
-      .actions button { padding: 8px 5px; font-size: 13px; }
-      .actions .start { padding: 10px; gap: 4px; }
-    }
+  .saveError { margin-top: 10px; color: var(--el-color-danger); }
+
+  @container (max-width: 670px) {
+    .storyHeader { background-image: linear-gradient(90deg, #102a35, transparent 74%), url("./moonLake.svg"); background-size: cover, auto 100%; background-position: center, right -65px center; }
+    .paper { padding: 16px; }
+  }
+  @container (max-width: 460px) {
+    .storyHeader { padding: 18px; background-position: center, right -104px center; background-size: cover, auto 126px; min-height: 126px; }
+    .paper .actions .start { width: 100%; }
+    .storyFooter { gap: 4px 12px; }
   }
 }
-.sampleLine { display: flex; gap: 16px; line-height: 1.8; b { color: #48998a; } }
+.sampleText { margin-top: 16px; max-height: 42vh; overflow: auto; font-size: 15px; line-height: 2; white-space: pre-wrap; }
 </style>

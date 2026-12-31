@@ -1,10 +1,11 @@
 <template>
-  <el-card class="projectCard" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
+  <el-card class="projectCard" :class="{ compact }" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
     <button class="projectEntry" type="button" :disabled="disabled" :title="publicWeb ? project.name : project.directory" :aria-label="`${translate(actionLabel)} ${project.name}`" @click="emit('select')">
       <projectCover :directory="project.directory" />
       <span class="projectInfo">
         <span class="projectName" :title="project.name">{{ project.name }}</span>
-        <span class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString(locale, { hour12: false }) }}</span>
+        <span v-if="compact" class="projectTime">{{ new Date(project.lastOpenedAt).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) }}</span>
+        <span v-else class="projectTime">最近打开 {{ new Date(project.lastOpenedAt).toLocaleString(locale, { hour12: false }) }}</span>
       </span>
     </button>
     <div v-if="projectId" class="projectBadges" :inert="disabled">
@@ -51,6 +52,7 @@ import tenantOutlet from "@/pages/multiTenant/tenantOutlet.vue";
 import projectCover from "./projectCover.vue";
 
 const props = withDefaults(defineProps<{
+  compact?: boolean;
   project: Project;
   disabled?: boolean;
   actionLabel?: string;
@@ -138,6 +140,23 @@ async function revealProject() {
   border-color: var(--el-border-color-lighter);
   background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);
   box-shadow: var(--el-box-shadow-lighter);
+
+  &.compact {
+    min-width: 0;
+    border-radius: 12px;
+    box-shadow: none;
+    &:hover { background: var(--el-fill-color-light); }
+    .projectEntry {
+      flex-direction: row;
+      align-items: center;
+      padding: 12px;
+      min-height: 0;
+      border-radius: inherit;
+      .projectCover { width: 55px; flex: 0 0 55px; aspect-ratio: 1; border-radius: 8px; background: rgb(58 153 137 / 10%); color: light-dark(#196b60, #8bcbbd); }
+      .projectInfo { border: none; margin: 0; padding: 0 30px 0 12px; gap: 3px; }
+    }
+    .projectActions { top: calc(50% - 16px); right: 8px; }
+  }
 
   &:focus-within { border-color: var(--el-color-primary-light-5); }
 

@@ -1,16 +1,17 @@
 <template>
-  <article class="coverStudioCard">
+  <article ref="coverPanel" class="coverStudioCard">
     <div class="studioHead">
       <div>
-        <h3>作品封面与发布文案</h3>
-        <p>{{ projectCoverPath ? '已保存作品封面，重新合成时会保留。' : '从已选画面挑出三版封面，可先选封面再合成。' }}</p>
+        <h3>作品封面</h3>
+        <p v-if="projectCoverPath">已保存，重新合成时会保留。</p>
       </div>
       <div class="studioActions">
-        <el-button size="small" :loading="loadingLocal" :disabled="busy || !hasReadyClips" @click="generateBundle(false)">
-          <icon-photo :size="15" />{{ loadingLocal ? '正在挑选画面…' : bundle ? '重新选帧' : '免费生成 3 版封面' }}
+        <el-button v-if="bundle" size="small" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? "收起" : "编辑封面" }}</el-button>
+        <el-button v-if="!bundle || expanded" size="small" :loading="loadingLocal" :disabled="busy || !hasReadyClips" @click="generateBundle(false)">
+          <icon-photo :size="15" />{{ loadingLocal ? '正在挑选画面…' : bundle ? '重新选帧' : '挑选封面' }}
         </el-button>
         <el-button
-          v-if="hasVisionModel"
+          v-if="hasVisionModel && expanded"
           size="small"
           type="primary"
           plain
@@ -18,17 +19,17 @@
           :disabled="busy || !hasReadyClips"
           @click="generateBundle(true)"
         >
-          <icon-sparkles :size="15" />AI 选图与文案（使用模型额度）
+          <icon-sparkles :size="15" />AI 选图与文案（使用额度）
         </el-button>
       </div>
     </div>
 
     <div v-if="studioError" class="inlineWarn">{{ studioError }}</div>
 
-    <div v-if="bundle && activeOption" class="studioBody">
+    <div v-if="expanded && bundle && activeOption" class="studioBody">
       <div class="editorRow">
         <div class="coverStage">
-          <img v-if="activePreview" :src="activePreview.url" :alt="activeOption.headline || '无字封面'" />
+          <img v-if="activePreview" :src="activePreview.url" :alt="activeOption.headline || '无字封面'" @load="revealCover" />
           <span v-else role="status">{{ previewErrors[activeOption.id] || '正在预览…' }}</span>
         </div>
 
@@ -47,59 +48,63 @@
               <span>{{ opt.badge }}</span>
             </button>
           </div>
-          <p v-if="activeOption.reason" class="optionReason">推荐理由：{{ activeOption.reason }}</p>
-          <div class="controlPills">
-            <div class="pillGroup">
-              <span>比例</span>
-              <button
-                v-for="(size, aspect) in COVER_ASPECT_DIMENSIONS"
-                :key="aspect"
-                type="button"
-                class="miniChip"
-                :title="size.platformHint"
-                :aria-pressed="selectedAspect === aspect"
-                @click="selectedAspect = aspect"
-              >{{ size.label }}</button>
-              <label class="fitChoice"><input type="checkbox" v-model="keepWholeFrame" />保留完整画面</label>
-            </div>
-          </div>
           <div class="fieldGroup">
             <label>封面标题
               <input v-model="activeOption.headline" type="text" maxlength="18" placeholder="留空生成无字封面" />
             </label>
-            <label>副标题（可选）
-              <input v-model="activeOption.subline" type="text" maxlength="22" :disabled="!activeOption.headline.trim()" placeholder="一句话吸引观众" />
-            </label>
           </div>
-          <div class="controlPills">
-            <div class="pillGroup">
-              <span>位置</span>
-              <button v-for="(label, key) in placements" :key="key" type="button" class="miniChip"
-                :aria-pressed="activeOption.placement === key" @click="activeOption.placement = key">{{ label }}</button>
+          <details class="coverAdjustments">
+            <summary>换画面、比例或排版</summary>
+            <div class="controlPills">
+              <div class="pillGroup">
+                <span>比例</span>
+                <button
+                  v-for="(size, aspect) in COVER_ASPECT_DIMENSIONS"
+                  :key="aspect"
+                  type="button"
+                  class="miniChip"
+                  :title="size.platformHint"
+                  :aria-pressed="selectedAspect === aspect"
+                  @click="selectedAspect = aspect"
+                >{{ size.label }}</button>
+                <label class="fitChoice"><input type="checkbox" v-model="keepWholeFrame" />保留完整画面</label>
+              </div>
             </div>
-            <div class="pillGroup">
-              <span>字色</span>
-              <button v-for="(label, key) in styles" :key="key" type="button" class="miniChip"
-                :aria-pressed="activeOption.style === key" @click="activeOption.style = key">{{ label }}</button>
+            <div v-if="activeOption.headline.trim()" class="fieldGroup">
+              <label>副标题（可选）
+                <input v-model="activeOption.subline" type="text" maxlength="22" placeholder="补充一句话" />
+              </label>
             </div>
-          </div>
-          <div class="framePicker">
-            <span>换一张底图</span>
-            <div class="frameThumbRow">
-              <button v-for="cand in bundle.candidates" :key="cand.index" type="button" class="candThumb"
-                :aria-pressed="activeOption.framePath === cand.path"
-                :title="`第 ${cand.shotNumber} 段 · ${cand.timestampSec} 秒`"
-                @click="pickCandidateFrame(cand)">
-                <img :src="files.thumbnailUrl(cand.path, 256)" alt="" />
-                <small>第{{ cand.shotNumber }}段 {{ cand.timestampSec.toFixed(1) }}s</small>
-              </button>
+            <div v-if="activeOption.headline.trim()" class="controlPills">
+              <div class="pillGroup">
+                <span>位置</span>
+                <button v-for="(label, key) in placements" :key="key" type="button" class="miniChip"
+                  :aria-pressed="activeOption.placement === key" @click="activeOption.placement = key">{{ label }}</button>
+              </div>
+              <div class="pillGroup">
+                <span>字色</span>
+                <button v-for="(label, key) in styles" :key="key" type="button" class="miniChip"
+                  :aria-pressed="activeOption.style === key" @click="activeOption.style = key">{{ label }}</button>
+              </div>
             </div>
-          </div>
+            <div class="framePicker">
+              <span>换一张底图</span>
+              <div class="frameThumbRow">
+                <button v-for="cand in bundle.candidates" :key="cand.index" type="button" class="candThumb"
+                  :aria-pressed="activeOption.framePath === cand.path"
+                  :title="`第 ${cand.shotNumber} 段 · ${cand.timestampSec} 秒`"
+                  @click="pickCandidateFrame(cand)">
+                  <img :src="files.thumbnailUrl(cand.path, 256)" alt="" />
+                  <small>第{{ cand.shotNumber }}段 {{ cand.timestampSec.toFixed(1) }}s</small>
+                </button>
+              </div>
+            </div>
+          </details>
           <div class="exportControls">
-            <el-button type="primary" :loading="savingCover" :disabled="!activePreview || busy || applied" @click="applyAsProjectCover">
+            <el-button type="primary" :loading="savingCover" :disabled="!activePreview || refreshing || busy || applied" @click="applyAsProjectCover">
               <icon-check :size="15" />{{ applied ? '已设为作品封面' : '设为作品封面' }}
             </el-button>
-            <el-button :loading="downloading" :disabled="!activePreview || busy" @click="downloadCover">
+            <el-button :loading="downloading" :disabled="!activePreview || refreshing || busy" @click="downloadCover">
               <icon-download :size="15" />下载 {{ selectedAspect }} PNG
             </el-button>
             <small>{{ dimensions.width }} × {{ dimensions.height }}</small>
@@ -107,20 +112,22 @@
         </div>
       </div>
 
-      <!-- 发布标题、简介与话题标签 -->
-      <div class="publishCopyBox">
-        <div class="copyHead">
-          <strong>发布文案 · 可修改</strong>
-          <el-button size="small" @click="copyPublishText">
-            <icon-copy :size="14" />一键复制发布文案
-          </el-button>
+      <details class="coverAdjustments">
+        <summary>发布文案</summary>
+        <div class="publishCopyBox">
+          <div class="copyHead">
+            <strong>发布标题与简介</strong>
+            <el-button size="small" @click="copyPublishText">
+              <icon-copy :size="14" />复制文案
+            </el-button>
+          </div>
+          <input v-model="bundle.publishCopy.publishTitle" aria-label="发布标题" />
+          <textarea v-model="bundle.publishCopy.publishDescription" rows="2" aria-label="发布简介"></textarea>
+          <div class="tagRow">
+            <span v-for="tag in bundle.publishCopy.hashtags" :key="tag" class="hashTag">#{{ tag }}</span>
+          </div>
         </div>
-        <input v-model="bundle.publishCopy.publishTitle" aria-label="发布标题" />
-        <textarea v-model="bundle.publishCopy.publishDescription" rows="2" aria-label="发布简介"></textarea>
-        <div class="tagRow">
-          <span v-for="tag in bundle.publishCopy.hashtags" :key="tag" class="hashTag">#{{ tag }}</span>
-        </div>
-      </div>
+      </details>
     </div>
   </article>
 </template>
@@ -154,6 +161,17 @@ const placements = { top: "上方", bottom: "下方", upper_left: "左上" };
 const styles = { cinema_gold: "电影金", warm_story: "暖白", minimal_white: "纯白" };
 const bundle = ref<SmartCoverStudioBundle>();
 const selectedIndex = ref(0);
+const expanded = ref(false);
+const coverPanel = ref<HTMLElement>();
+let revealOnLoad = false;
+watch(expanded, open => { revealOnLoad = open; });
+
+function revealCover() {
+  if (!revealOnLoad) return;
+  revealOnLoad = false;
+  coverPanel.value?.scrollIntoView({ block: "nearest" });
+}
+
 const loadingLocal = ref(false);
 const loadingVision = ref(false);
 const savingCover = ref(false);
@@ -170,20 +188,31 @@ const activeOption = computed(() => bundle.value?.options[selectedIndex.value]);
 const previews = shallowReactive<Record<string, { url: string; blob: Blob } | undefined>>({});
 const previewErrors = reactive<Record<string, string>>({});
 const activePreview = computed(() => activeOption.value && previews[activeOption.value.id]);
+const pending = reactive(new Set<string>());
+const refreshing = computed(() => !!activeOption.value && pending.has(activeOption.value.id));
 const savedUrl = ref("");
-const applied = computed(() => !!activePreview.value && savedUrl.value === activePreview.value.url);
+const applied = computed(() => !refreshing.value && !!activePreview.value && savedUrl.value === activePreview.value.url);
 let disposed = false;
 
 watch(() => props.ratio, ratio => { selectedAspect.value = ratio; });
 
-// 每个方案独立渲染。仅保留当前参数对应的 PNG，预览、应用和下载使用同一份图片。
+// 输入时保留上一张预览直到新图就绪，过渡期间禁止下载和应用旧图。
+function releasePreview(id: string) {
+  const previous = previews[id];
+  if (previous) URL.revokeObjectURL(previous.url);
+  delete previews[id];
+  pending.delete(id);
+}
+
 for (let index = 0; index < 3; index++) {
   watch(() => {
     const option = bundle.value?.options[index];
     if (!option) return;
     return { ...option, aspect: selectedAspect.value, keepWholeFrame: keepWholeFrame.value };
-  }, (opt, _, onCleanup) => {
+  }, (opt, old, onCleanup) => {
+    if (old && old.id !== opt?.id) releasePreview(old.id);
     if (!opt) return;
+    pending.add(opt.id);
     let cancelled = false;
     previewErrors[opt.id] = "";
     const timer = setTimeout(async () => {
@@ -197,22 +226,26 @@ for (let index = 0; index < 3; index++) {
           keepWholeFrame: opt.keepWholeFrame,
           backgroundUrl: props.files.mediaUrl(opt.framePath),
         });
-        if (!cancelled) previews[opt.id] = { blob, url: URL.createObjectURL(blob) };
+        if (cancelled) return;
+        releasePreview(opt.id);
+        previews[opt.id] = { blob, url: URL.createObjectURL(blob) };
       } catch (error) {
-        if (!cancelled) previewErrors[opt.id] = error instanceof Error ? error.message : "预览失败，请换一张底图";
+        if (cancelled) return;
+        releasePreview(opt.id);
+        previewErrors[opt.id] = error instanceof Error ? error.message : "预览失败，请换一张底图";
       }
     }, 100);
     onCleanup(() => {
       cancelled = true;
       clearTimeout(timer);
-      const previous = previews[opt.id];
-      if (previous) URL.revokeObjectURL(previous.url);
-      delete previews[opt.id];
     });
   });
 }
 
-onScopeDispose(() => { disposed = true; });
+onScopeDispose(() => {
+  disposed = true;
+  Object.keys(previews).forEach(releasePreview);
+});
 
 function pickCandidateFrame(cand: CoverCandidateFrame) {
   const option = activeOption.value;
@@ -232,6 +265,7 @@ async function generateBundle(useVision: boolean) {
     if (disposed) return;
     if (!result.options.length) throw new Error("没有找到可用封面，请重新选帧");
     bundle.value = result;
+    expanded.value = true;
     selectedIndex.value = 0;
     if (useVision && result.source === "local") ElMessage.info("视觉精选暂不可用，已改用本地推荐");
   } catch (error) {
@@ -246,7 +280,7 @@ const safeName = computed(() => (props.title || "织梦短片").trim().replace(/
 
 async function applyAsProjectCover() {
   const image = activePreview.value;
-  if (!image || savingCover.value) return;
+  if (!image || refreshing.value || savingCover.value) return;
   savingCover.value = true;
   try {
     await props.files.mkdir("exports").catch(() => {});
@@ -264,7 +298,7 @@ async function applyAsProjectCover() {
 
 async function downloadCover() {
   const image = activePreview.value;
-  if (!image || downloading.value) return;
+  if (!image || refreshing.value || downloading.value) return;
   downloading.value = true;
   try {
     await saveFile(image.blob, `${safeName.value}_封面_${selectedAspect.value.replace(":", "x")}.png`);
@@ -306,15 +340,10 @@ async function copyPublishText() {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  .eyebrow {
-    font-size: 11px;
-    font-weight: 700;
-    color: #14695e;
-    letter-spacing: 0.04em;
-  }
   h3 { margin: 2px 0 4px; font-size: 17px; }
   p { margin: 0; font-size: 12px; color: var(--el-text-color-secondary); }
   .studioActions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .studioActions .el-button { margin: 0; }
 }
 
 .inlineWarn {
@@ -367,24 +396,20 @@ async function copyPublishText() {
     background: var(--el-fill-color-lighter);
     cursor: pointer;
     font-size: 13px;
-    &[aria-pressed=true], &:hover { border-color: var(--el-color-primary); background: color-mix(in srgb, var(--el-color-primary) 10%, transparent); }
-    img { width: 42px; height: 52px; object-fit: contain; }
+    &[aria-pressed=true], &:hover { border-color: var(--accent, var(--el-color-primary)); background: color-mix(in srgb, var(--accent, var(--el-color-primary)) 8%, transparent); }
+    img { width: 48px; height: 72px; object-fit: contain; }
     @media (max-width: 950px) { flex-direction: column; gap: 3px; padding: 5px; }
   }
 }
 
-.optionReason {
-  margin: -6px 0 0;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
+.coverAdjustments {
+  summary { cursor: pointer; padding-block: 6px; font-size: 13px; color: var(--el-text-color-regular); }
+  .fieldGroup, .publishCopyBox { margin-top: 12px; }
 }
 
 .fieldGroup {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  @media (max-width: 640px) { grid-template-columns: 1fr; }
+  grid-template-columns: minmax(0, 1fr);
   label {
     display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--el-text-color-secondary);
     input {
