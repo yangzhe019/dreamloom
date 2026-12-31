@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="dlBg" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E8B7D"/>
+      <stop offset="52%" stop-color="#126158"/>
+      <stop offset="100%" stop-color="#0B3B37"/>
+    </linearGradient>
+    <radialGradient id="dlGlow" cx="512" cy="460" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6D086" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#2BB5A3" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0B3B37" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dlRibbonA" x1="210" y1="260" x2="814" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF6"/>
+      <stop offset="100%" stop-color="#D7F3EC"/>
+    </linearGradient>
+    <linearGradient id="dlGold" x1="360" y1="320" x2="664" y2="704" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF3C7"/>
+      <stop offset="55%" stop-color="#F6C86E"/>
+      <stop offset="100%" stop-color="#E39D3E"/>
+    </linearGradient>
+    <linearGradient id="dlRim" x1="140" y1="96" x2="884" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <!-- Squircle app badge -->
+  <path d="M 272 64 L 752 64 C 866.875 64 960 157.125 960 272 L 960 752 C 960 866.875 866.875 960 752 960 L 272 960 C 157.125 960 64 866.875 64 752 L 64 272 C 64 157.125 157.125 64 272 64 Z" fill="url(#dlBg)"/>
+  <path d="M 272 64 L 752 64 C 866.875 64 960 157.125 960 272 L 960 752 C 960 866.875 866.875 960 752 960 L 272 960 C 157.125 960 64 866.875 64 752 L 64 272 C 64 157.125 157.125 64 272 64 Z" fill="url(#dlGlow)"/>
+  <path d="M 272 78 L 752 78 C 859.143 78 946 164.857 946 272 L 946 752 C 946 859.143 859.143 946 752 946 L 272 946 C 164.857 946 78 859.143 78 752 L 78 272 C 78 164.857 164.857 78 272 78 Z" stroke="url(#dlRim)" stroke-width="10"/>
+  <!-- Outer cinema-loom frame -->
+  <path d="M 284 252 L 740 252 C 784.183 252 820 287.817 820 332 L 820 692 C 820 736.183 784.183 772 740 772 L 284 772 C 239.817 772 204 736.183 204 692 L 204 332 C 204 287.817 239.817 252 284 252 Z M 292 316 C 278.745 316 268 326.745 268 340 L 268 684 C 268 697.255 278.745 708 292 708 L 732 708 C 745.255 708 756 697.255 756 684 L 756 340 C 756 326.745 745.255 316 732 316 L 292 316 Z" fill="url(#dlRibbonA)" fill-rule="evenodd"/>
+  <!-- Film sprocket notches (top & bottom woven rhythm) -->
+  <path d="M 326 270 L 386 270 C 393.732 270 400 276.268 400 284 C 400 291.732 393.732 298 386 298 L 326 298 C 318.268 298 312 291.732 312 284 C 312 276.268 318.268 270 326 270 Z M 482 270 L 542 270 C 549.732 270 556 276.268 556 284 C 556 291.732 549.732 298 542 298 L 482 298 C 474.268 298 468 291.732 468 284 C 468 276.268 474.268 270 482 270 Z M 638 270 L 698 270 C 705.732 270 712 276.268 712 284 C 712 291.732 705.732 298 698 298 L 638 298 C 630.268 298 624 291.732 624 284 C 624 276.268 630.268 270 638 270 Z M 326 726 L 386 726 C 393.732 726 400 732.268 400 740 C 400 747.732 393.732 754 386 754 L 326 754 C 318.268 754 312 747.732 312 740 C 312 732.268 318.268 726 326 726 Z M 482 726 L 542 726 C 549.732 726 556 732.268 556 740 C 556 747.732 549.732 754 542 754 L 482 754 C 474.268 754 468 747.732 468 740 C 468 732.268 474.268 726 482 726 Z M 638 726 L 698 726 C 705.732 726 712 732.268 712 740 C 712 747.732 705.732 754 698 754 L 638 754 C 630.268 754 624 747.732 624 740 C 624 732.268 630.268 726 638 726 Z" fill="#0F544C"/>
+  <!-- Woven dream ribbon sweeping through the frame -->
+  <path d="M 294 596 C 378 596 426 428 512 428 C 598 428 646 596 730 596 C 742 596 748 584 740 572 C 674 476 618 378 512 378 C 406 378 350 476 284 572 C 276 584 282 596 294 596 Z" fill="url(#dlRibbonA)" fill-opacity="0.34"/>
+  <!-- Central four-point DreamLoom star spark -->
+  <path d="M 512 344 C 527 444 568 497 680 512 C 568 527 527 580 512 680 C 497 580 456 527 344 512 C 456 497 497 444 512 344 Z" fill="url(#dlGold)"/>
+  <!-- Companion twinkle dot -->
+  <path d="M 672 362 C 678 386 692 400 716 406 C 692 412 678 426 672 450 C 666 426 652 412 628 406 C 652 400 666 386 672 362 Z" fill="#FFF4CF"/>
+</svg>

@@ -1,0 +1,168 @@
+name: Build DreamLoom Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 安装包版本号（X.Y.Z，留空默认使用 appVersion.ts 中的 1.0.0）
+        type: string
+        default: ""
+      arch:
+        description: Windows 架构
+        type: choice
+        default: x64
+        options:
+          - x64
+          - arm64
+      createRelease:
+        description: 构建成功后自动发布到 GitHub Release
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "dreamloom-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dreamloom-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: 构建织梦工坊 Windows 安装包 (${{ inputs.arch || 'x64' }})
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 90
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装指定版本 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: 确定版本号与产物路径
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ARCH: ${{ inputs.arch || 'x64' }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tagVersion = if ($env:REF_NAME -match '^dreamloom-v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '' }
+          $defaultVersion = (bun -e 'import { appVersion } from "./appVersion.ts"; console.log(appVersion);').Trim()
+          $version = if ($env:INPUT_VERSION.Trim()) { $env:INPUT_VERSION.Trim().TrimStart('v') } elseif ($tagVersion) { $tagVersion } else { $defaultVersion }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "版本号必须为 X.Y.Z 格式，当前值：$version"
+          }
+          $arch = $env:INPUT_ARCH
+          $installerName = if ($arch -eq 'arm64') { "DreamLoom-$version-win-arm64-Setup.exe" } else { "DreamLoom-$version-Setup.exe" }
+          $releaseFolder = if ($arch -eq 'arm64') { "build/desktop/releases/windowsArm64/$version" } else { "build/desktop/releases/$version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "arch=$arch" >> $env:GITHUB_OUTPUT
+          "installer_name=$installerName" >> $env:GITHUB_OUTPUT
+          "release_folder=$releaseFolder" >> $env:GITHUB_OUTPUT
+          Write-Host "目标构建：织梦工坊 DreamLoom v$version ($arch) -> $installerName"
+
+      - name: 安装项目依赖
+        shell: pwsh
+        run: bun install --frozen-lockfile
+
+      - name: 准备 Electrobun 桌面 SDK
+        shell: pwsh
+        run: bun apps/desktop/node_modules/electrobun/bin/electrobun.cjs prepare
+
+      - name: 准备 NSIS 安装包构建工具
+        shell: pwsh
+        run: |
+          $nsisPath = 'C:/Program Files (x86)/NSIS/makensis.exe'
+          if (!(Test-Path -LiteralPath $nsisPath)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS 安装失败' }
+          }
+          if (!(Test-Path -LiteralPath $nsisPath)) { throw '找不到 makensis.exe' }
+          "NSIS_PATH=$nsisPath" >> $env:GITHUB_ENV
+
+      - name: 构建织梦工坊 Windows 安装包 (.exe)
+        shell: pwsh
+        env:
+          appVersion: ${{ steps.meta.outputs.version }}
+        run: |
+          & "$env:SystemRoot/System32/tar.exe" --version
+          bun run release:desktop "$env:appVersion" --initial
+          exit $LASTEXITCODE
+
+      - name: 校验安装包并生成 SHA-256 摘要
+        id: verify
+        shell: pwsh
+        env:
+          RELEASE_FOLDER: ${{ steps.meta.outputs.release_folder }}
+          INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
+        run: |
+          $installerPath = Join-Path $env:RELEASE_FOLDER $env:INSTALLER_NAME
+          if (!(Test-Path -LiteralPath $installerPath)) {
+            throw "未找到预期安装包：$installerPath"
+          }
+          $item = Get-Item -LiteralPath $installerPath
+          if ($item.Length -le 0) {
+            throw "生成的安装包为空：$installerPath"
+          }
+          $hash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaFile = "$installerPath.sha256"
+          Set-Content -LiteralPath $shaFile -Value "$hash  $($env:INSTALLER_NAME)" -Encoding ascii
+          $sizeMb = [Math]::Round($item.Length / 1MB, 2)
+          "size_mb=$sizeMb" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          Write-Host "安装包校验通过：$installerPath (${sizeMb} MB, SHA256=$hash)"
+
+      - name: 上传 Windows 安装包产物
+        id: artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DreamLoom-${{ steps.meta.outputs.version }}-windows-${{ steps.meta.outputs.arch }}-installer
+          path: |
+            ${{ steps.meta.outputs.release_folder }}/${{ steps.meta.outputs.installer_name }}
+            ${{ steps.meta.outputs.release_folder }}/${{ steps.meta.outputs.installer_name }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: 上传完整更新文件（含自动更新清单）
+        uses: actions/upload-artifact@v4
+        with:
+          name: DreamLoom-${{ steps.meta.outputs.version }}-windows-${{ steps.meta.outputs.arch }}-full
+          path: ${{ steps.meta.outputs.release_folder }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: 发布 GitHub Release（标签推送或手动开启时）
+        if: startsWith(github.ref, 'refs/tags/dreamloom-v') || inputs.createRelease == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: dreamloom-v${{ steps.meta.outputs.version }}
+          name: 织梦工坊 DreamLoom v${{ steps.meta.outputs.version }}
+          make_latest: true
+          files: |
+            ${{ steps.meta.outputs.release_folder }}/*
+          body: |
+            ## 织梦工坊 DreamLoom v${{ steps.meta.outputs.version }}（Windows）
+
+            - **安装包**：`${{ steps.meta.outputs.installer_name }}`（${{ steps.verify.outputs.size_mb }} MB）
+            - **SHA-256**：`${{ steps.verify.outputs.sha256 }}`
+            - **使用方式**：下载 `.exe` 双击安装即可；首次打开可在「设置 → 媒体模型」粘贴自己的火山方舟或阿里云百炼 API Key。
+            - **SmartScreen 提示说明**：未购买商业 EV 代码签名证书前，Windows 首次运行可能提示“Windows 已保护你的电脑”，点击「更多信息 → 仍要运行」即可。
+
+      - name: 输出构建摘要
+        shell: pwsh
+        run: |
+          @(
+            "### 织梦工坊 DreamLoom Windows 安装包构建完成",
+            "",
+            "- **版本**：`v${{ steps.meta.outputs.version }}`（`${{ steps.meta.outputs.arch }}`）",
+            "- **安装包**：`${{ steps.meta.outputs.installer_name }}`（`${{ steps.verify.outputs.size_mb }} MB`）",
+            "- **SHA-256**：`${{ steps.verify.outputs.sha256 }}`",
+            "- **下载产物**：[点击下载 Windows 安装包 Artifact](${{ steps.artifact.outputs.artifact-url }})"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
