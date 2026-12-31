@@ -12,6 +12,7 @@
       </button>
       <template #dropdown>
         <el-dropdown-menu>
+          <slot />
           <el-dropdown-item class="accountMenuItem" :icon="IconSettings" command="settings">设置</el-dropdown-item>
           <el-dropdown-item v-if="!publicWeb" class="accountMenuItem" :class="{ connected: deviceHubEnabled || mobileConnection.online === true }" command="deviceLink" :icon="deviceHubEnabled || mobileConnection.mode === 'remote' ? IconDeviceDesktop : IconQrcode">
             <span>{{ mobileConnectionLabel }}</span>
@@ -83,7 +84,7 @@ async function handleCommand(command: string) {
   if (command === "settings") emit("openSettings");
   if (command === "account") emit("openAccount");
   if (command === "deviceLink") emit("openDeviceLink");
-  if (command === "github") window.open("https://github.com/HBAI-Ltd/Toonflow-app", "_blank", "noopener,noreferrer");
+  if (command === "github") window.open("https://github.com/yangzhe019/dreamloom", "_blank", "noopener,noreferrer");
   if (!publicWeb.value || command !== "logout" || loggingOut.value) return;
   loggingOut.value = true;
   try {

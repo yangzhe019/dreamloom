@@ -9,9 +9,10 @@ import type { DesktopRuntime, desktopUpdateAttempt, updateSnapshot } from "@/typ
 import { msg, translateError, translateMessage } from "@/lib/i18n";
 import { messageError } from "@toonflow/i18n/errors";
 
+const dreamloomReleaseDownloadUrl = "https://github.com/yangzhe019/dreamloom/releases/latest/download";
 const updateBaseUrls = {
-  official: "https://api.toonflow.net/web/version/desktopUpdates",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app/releases/latest/download",
+  official: process.env.DREAMLOOM_UPDATE_URL?.trim() || dreamloomReleaseDownloadUrl,
+  github: dreamloomReleaseDownloadUrl,
 };
 const updateRuntimeId = crypto.randomUUID();
 let cancelledUpdateAttempt: string | undefined;
@@ -64,7 +65,7 @@ function getInstallFailure(local: Awaited<ReturnType<DesktopRuntime["updater"]["
     currentVersion: local.version,
     currentHash: local.hash,
     message: translateMessage(message),
-    downloadUrl: "https://github.com/HBAI-Ltd/Toonflow-app/releases/latest",
+    downloadUrl: "https://github.com/yangzhe019/dreamloom/releases/latest",
   };
 }
 

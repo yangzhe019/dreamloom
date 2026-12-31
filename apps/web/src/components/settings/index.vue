@@ -13,7 +13,9 @@
             :aria-pressed="activePanel.id === item.id"
             @click="activePanel = item">
             <span class="panelIcon">
-              <component :is="item.icon" :size="18" aria-hidden="true" />
+              <el-badge isDot :hidden="item.id !== 'about' || !hasDesktopUpdate">
+                <component :is="item.icon" :size="18" aria-hidden="true" />
+              </el-badge>
             </span>
             <span class="itemLabel">{{ item.label }}</span>
           </button>
@@ -51,6 +53,7 @@ import { useTenantFeature, useTenantItems } from "@/pages/multiTenant/tenantUi";
 import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 import providerCostSettings from "./panels/mediaModel/providerCostSettings.vue";
 import { brandName, currentUser, publicWeb } from "@/stores/multiTenant";
+import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 import http from "@/lib/http";
 import {
   IconSettings,
@@ -200,6 +203,7 @@ defineExpose({ openPanel });
       .panelIcon {
         display: inline-flex;
         flex-shrink: 0;
+        :deep(.el-badge) { display: flex; }
       }
 
       .itemLabel {

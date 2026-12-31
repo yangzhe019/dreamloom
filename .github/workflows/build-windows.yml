@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 安装包版本号（X.Y.Z，留空默认使用 appVersion.ts 中的 1.0.0）
+        description: 安装包版本号（X.Y.Z，留空默认使用 appVersion.ts 中的版本号）
         type: string
         default: ""
       arch:
@@ -14,6 +14,10 @@ on:
         options:
           - x64
           - arm64
+      initialBuild:
+        description: 强制首次完整构建（不拉取上一版生成增量补丁）
+        type: boolean
+        default: false
       createRelease:
         description: 构建成功后自动发布到 GitHub Release
         type: boolean
@@ -89,9 +93,12 @@ jobs:
         shell: pwsh
         env:
           appVersion: ${{ steps.meta.outputs.version }}
+          INITIAL_BUILD: ${{ inputs.initialBuild == true && '1' || '0' }}
         run: |
           & "$env:SystemRoot/System32/tar.exe" --version
-          bun run release:desktop "$env:appVersion" --initial
+          $releaseMode = if ($env:INITIAL_BUILD -eq '1') { '--initial' } else { '--auto' }
+          Write-Host "执行桌面发布：version=$env:appVersion mode=$releaseMode"
+          bun run release:desktop "$env:appVersion" "$releaseMode"
           exit $LASTEXITCODE
 
       - name: 校验安装包并生成 SHA-256 摘要
@@ -113,9 +120,16 @@ jobs:
           $shaFile = "$installerPath.sha256"
           Set-Content -LiteralPath $shaFile -Value "$hash  $($env:INSTALLER_NAME)" -Encoding ascii
           $sizeMb = [Math]::Round($item.Length / 1MB, 2)
+          $patchFiles = @(Get-ChildItem -LiteralPath $env:RELEASE_FOLDER -Filter '*.patch' -File -ErrorAction SilentlyContinue)
+          $patchSummary = if ($patchFiles.Count -gt 0) {
+            ($patchFiles | ForEach-Object { "$($_.Name) ($([Math]::Round($_.Length / 1MB, 2)) MB)" }) -join ', '
+          } else {
+            '无（首次全量基线）'
+          }
           "size_mb=$sizeMb" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
-          Write-Host "安装包校验通过：$installerPath (${sizeMb} MB, SHA256=$hash)"
+          "patch_summary=$patchSummary" >> $env:GITHUB_OUTPUT
+          Write-Host "安装包校验通过：$installerPath (${sizeMb} MB, SHA256=$hash, 增量补丁=$patchSummary)"
 
       - name: 上传 Windows 安装包产物
         id: artifact
@@ -152,7 +166,9 @@ jobs:
 
             - **安装包**：`${{ steps.meta.outputs.installer_name }}`（${{ steps.verify.outputs.size_mb }} MB）
             - **SHA-256**：`${{ steps.verify.outputs.sha256 }}`
-            - **使用方式**：下载 `.exe` 双击安装即可；首次打开可在「设置 → 媒体模型」粘贴自己的火山方舟或阿里云百炼 API Key。
+            - **增量补丁**：`${{ steps.verify.outputs.patch_summary }}`
+            - **远端自动更新**：从 `v1.1.0` 起已内置应用内自动检查与静默下载更新（可在「设置 → 关于」查看版本与一键重启更新）；后续发版无需重复下载 `.exe`。
+            - **使用方式**：下载 `.exe` 双击安装即可（旧版 `v1.0.0` 覆盖安装不会丢失作品与模型 Key）；首次打开可在「设置 → 媒体模型」粘贴自己的火山方舟或阿里云百炼 API Key。
             - **SmartScreen 提示说明**：未购买商业 EV 代码签名证书前，Windows 首次运行可能提示“Windows 已保护你的电脑”，点击「更多信息 → 仍要运行」即可。
 
       - name: 输出构建摘要
@@ -163,6 +179,7 @@ jobs:
           INSTALLER_NAME: ${{ steps.meta.outputs.installer_name }}
           SIZE_MB: ${{ steps.verify.outputs.size_mb }}
           SHA256: ${{ steps.verify.outputs.sha256 }}
+          PATCH_SUMMARY: ${{ steps.verify.outputs.patch_summary }}
           ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
         run: |
           $bt = [char]96
@@ -171,6 +188,7 @@ jobs:
             '',
             "- **版本**：${bt}v$($env:BUILD_VERSION)${bt}（${bt}$($env:BUILD_ARCH)${bt}）",
             "- **安装包**：${bt}$($env:INSTALLER_NAME)${bt}（${bt}$($env:SIZE_MB) MB${bt}）",
+            "- **增量补丁**：${bt}$($env:PATCH_SUMMARY)${bt}",
             "- **SHA-256**：${bt}$($env:SHA256)${bt}",
             "- **下载产物**：[点击下载 Windows 安装包 Artifact]($($env:ARTIFACT_URL))"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
